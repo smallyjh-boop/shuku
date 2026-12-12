@@ -1,4 +1,5 @@
 server/shuku
+kindle/package/extensions/shuku/bin/shuku-kindle
 *.db
 *.db-wal
 *.db-shm

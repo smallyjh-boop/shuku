@@ -1,0 +1,34 @@
+{
+  "items": [
+    {
+      "name": "书库 Shuku",
+      "priority": 0,
+      "items": [
+        {
+          "name": "启动书库 (独占模式)",
+          "priority": 1,
+          "action": "bin/start.sh",
+          "params": "kiosk"
+        },
+        {
+          "name": "启动书库 (保留原生框架)",
+          "priority": 2,
+          "action": "bin/start.sh",
+          "params": "normal"
+        },
+        {
+          "name": "启用开机自动进书库",
+          "priority": 3,
+          "action": "bin/autostart.sh",
+          "params": "enable"
+        },
+        {
+          "name": "关闭开机自动进书库",
+          "priority": 4,
+          "action": "bin/autostart.sh",
+          "params": "disable"
+        }
+      ]
+    }
+  ]
+}
