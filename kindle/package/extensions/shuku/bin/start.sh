@@ -17,7 +17,6 @@ fi
 trap '' HUP TERM INT
 
 # Auto-sync boot autostart service according to flag file /mnt/us/shuku/autostart
-# Wait until Kindle's native UI is fully booted before pausing it so Exit always restores cleanly!
 if [ -f "$SHUKU_DIR/autostart" ]; then
     if [ ! -f "$UPSTART_FILE" ] || ! grep -q "activeApp" "$UPSTART_FILE" 2>/dev/null; then
         mntroot rw 2>/dev/null
@@ -33,7 +32,7 @@ script
         sleep 2
         i=$((i + 2))
     done
-    sleep 4
+    sleep 2
     if [ -f /mnt/us/shuku/autostart ] && [ -f /mnt/us/extensions/shuku/bin/start.sh ]; then
         /bin/sh /mnt/us/extensions/shuku/bin/start.sh kiosk
     fi
@@ -51,7 +50,6 @@ fi
 
 BIN="/mnt/us/extensions/shuku/bin/shuku-kindle"
 echo "=== $(date) start.sh detached mode=$MODE ==="
-echo "input nodes: $(ls /dev/input/ 2>/dev/null | tr '\n' ' ')"
 eips -c 2>/dev/null
 eips 2 2 "Starting Shuku ($MODE)..." 2>/dev/null
 
@@ -64,8 +62,10 @@ lipc-set-prop com.lab126.cmd wirelessEnable 1 2>/dev/null
 
 if [ "$MODE" = "kiosk" ]; then
     sleep 1
-    echo "Pausing Kindle UI processes..."
-    killall -STOP cvm awesome pillow webreader Xorg 2>/dev/null
+    echo "Stopping framework (so powerd handles power button without blocking)..."
+    stop framework 2>/dev/null
+    stop pillow 2>/dev/null
+    stop webreader 2>/dev/null
     sleep 1
 fi
 
@@ -80,12 +80,10 @@ if [ "$RC" -ne 0 ]; then
 fi
 
 if [ "$MODE" = "kiosk" ]; then
-    echo "Resuming Kindle UI processes..."
+    echo "Starting framework (takes ~20-30s)..."
     eips -c 2>/dev/null
-    eips 2 2 "Returning to Kindle..." 2>/dev/null
-    killall -CONT Xorg awesome pillow webreader cvm 2>/dev/null
-    sleep 1
-    lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home 2>/dev/null
-    sleep 1
-    eips -f "" 2>/dev/null
+    eips 2 2 "Returning to Kindle (~25s)..." 2>/dev/null
+    start framework 2>/dev/null
+    sleep 3
+    start pillow 2>/dev/null
 fi
