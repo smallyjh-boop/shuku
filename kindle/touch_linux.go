@@ -50,6 +50,7 @@ const (
 	absMtPosX  = 0x35
 	absMtPosY  = 0x36
 	absMtTrack = 0x39
+	eviocgrab  = 0x40044590 // _IOW('E', 0x90, int)
 )
 
 type inputEvent struct {
@@ -136,7 +137,9 @@ func OpenTouch(screenW, screenH int) (*TouchReader, error) {
 						tr.minY = int(infoY.Minimum)
 						tr.maxY = int(infoY.Maximum)
 					}
-					log.Printf("touch device: %s (mt=%v x=%d..%d y=%d..%d)", dev, hasMT, tr.minX, tr.maxX, tr.minY, tr.maxY)
+					// Exclusively grab touchscreen so Xorg/cvm never receives clicks behind Shuku
+					_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), eviocgrab, 1)
+					log.Printf("touch device: %s (mt=%v x=%d..%d y=%d..%d, grabbed)", dev, hasMT, tr.minX, tr.maxX, tr.minY, tr.maxY)
 					used = true
 				}
 			}
@@ -216,6 +219,7 @@ func (t *TouchReader) Close() {
 	t.closeOnce.Do(func() {
 		close(t.done)
 		if t.touchFile != nil {
+			_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, t.touchFile.Fd(), eviocgrab, 0)
 			t.touchFile.Close()
 		}
 		for _, kf := range t.keyFiles {

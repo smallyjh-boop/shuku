@@ -1,9 +1,9 @@
 #!/bin/sh
-# BusyBox-compatible launcher for Kindle Paperwhite 1 (5.6.1.1)
-# Uses KOReader's battle-tested approach:
-#   Pause ONLY awesome + cvm, keep Xorg + pillow + powerd alive!
-#   -> Physical power button (short press sleep/wake & long press shutdown dialog) works natively
-#   -> Exiting Shuku resumes native Kindle in ~1 second with zero restart loop!
+# BusyBox-compatible launcher for Kindle Paperwhite 1 (5.6.1.1 / Upstart)
+# Exact KOReader Upstart strategy:
+#   NEVER stop framework and NEVER SIGSTOP cvm (otherwise pmond watchdog reboots every few mins
+#   and powerd blocks on power button!).
+#   Pause ONLY awesome + hide status bar; shuku-kindle uses EVIOCGRAB for exclusive touch!
 
 MODE="${1:-kiosk}"
 SHUKU_DIR="/mnt/us/shuku"
@@ -66,11 +66,11 @@ fi
 lipc-set-prop com.lab126.cmd wirelessEnable 1 2>/dev/null
 
 if [ "$MODE" = "kiosk" ]; then
-    # Hide Kindle top status bar, pause ONLY awesome + cvm; keep pillow & powerd alive!
+    # Hide Kindle top status bar and pause ONLY awesome (keep cvm, pillow, powerd 100% alive!)
     lipc-set-prop com.lab126.pillow interrogatePillow '{"pillowId": "default_status_bar", "function": "nativeBridge.hideMe();"}' 2>/dev/null
     sleep 1
-    echo "Pausing awesome + cvm (keeping pillow & powerd alive)..."
-    killall -STOP awesome cvm 2>/dev/null
+    echo "Pausing awesome ONLY (cvm + pillow + powerd stay alive)..."
+    killall -STOP awesome 2>/dev/null
 fi
 
 chmod +x "$BIN" 2>/dev/null
@@ -84,9 +84,9 @@ if [ "$RC" -ne 0 ]; then
 fi
 
 if [ "$MODE" = "kiosk" ]; then
-    echo "Resuming awesome + cvm..."
+    echo "Resuming awesome..."
     touch /tmp/shuku_no_autostart
-    killall -CONT awesome cvm 2>/dev/null
+    killall -CONT awesome 2>/dev/null
     lipc-set-prop com.lab126.pillow interrogatePillow '{"pillowId": "default_status_bar", "function": "nativeBridge.showMe();"}' 2>/dev/null
     lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home 2>/dev/null
     sleep 1

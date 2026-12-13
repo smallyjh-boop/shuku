@@ -48,6 +48,8 @@ func (a *App) wakeUp() {
 	}
 	a.sleeping = false
 	a.powerMenu = false
+	// Wait briefly for Kindle's native screensaver teardown before redrawing Shuku
+	time.Sleep(600 * time.Millisecond)
 	SetBrightness(a.savedBright)
 	if a.view != nil {
 		a.view.Render(true)
