@@ -38,7 +38,7 @@ func (a *App) enterSleep() {
 	}
 	c.DrawTextCenter(Rect{60, c.H/2 - 10, c.W - 120, 46}, sub, 24, 70)
 	c.DrawTextCenter(Rect{0, c.H/2 + 52, c.W, 40}, time.Now().Format("2006-01-02  15:04"), 22, 110)
-	c.DrawTextCenter(Rect{0, c.H - 130, c.W, 40}, "短按电源键唤醒屏幕", 20, 110)
+	c.DrawTextCenter(Rect{0, c.H - 130, c.W, 40}, "短按电源键或左右滑动唤醒", 20, 110)
 	a.screen.Blit(c.Img, true)
 }
 

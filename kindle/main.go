@@ -210,7 +210,10 @@ func main() {
 			continue
 		}
 		if app.sleeping {
-			// Ignore accidental touches while screen is asleep
+			// Swipe gesture wakes up as a fallback in addition to power button
+			if ev.Kind == TouchSwipeLeft || ev.Kind == TouchSwipeRight {
+				app.wakeUp()
+			}
 			continue
 		}
 		if app.powerMenu {
