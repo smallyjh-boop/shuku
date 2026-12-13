@@ -1,5 +1,10 @@
 #!/bin/sh
 # BusyBox-compatible launcher for Kindle Paperwhite 1 (5.6.1.1)
+# Uses KOReader's battle-tested approach:
+#   Pause ONLY awesome + cvm, keep Xorg + pillow + powerd alive!
+#   -> Physical power button (short press sleep/wake & long press shutdown dialog) works natively
+#   -> Exiting Shuku resumes native Kindle in ~1 second with zero restart loop!
+
 MODE="${1:-kiosk}"
 SHUKU_DIR="/mnt/us/shuku"
 LOG="$SHUKU_DIR/shuku.log"
@@ -18,7 +23,7 @@ trap '' HUP TERM INT
 
 # Auto-sync boot autostart service according to flag file /mnt/us/shuku/autostart
 if [ -f "$SHUKU_DIR/autostart" ]; then
-    if [ ! -f "$UPSTART_FILE" ] || ! grep -q "activeApp" "$UPSTART_FILE" 2>/dev/null; then
+    if [ ! -f "$UPSTART_FILE" ] || ! grep -q "shuku_no_autostart" "$UPSTART_FILE" 2>/dev/null; then
         mntroot rw 2>/dev/null
         cat > "$UPSTART_FILE" << 'EOF'
 start on started framework
@@ -32,8 +37,8 @@ script
         sleep 2
         i=$((i + 2))
     done
-    sleep 2
-    if [ -f /mnt/us/shuku/autostart ] && [ -f /mnt/us/extensions/shuku/bin/start.sh ]; then
+    sleep 3
+    if [ ! -f /tmp/shuku_no_autostart ] && [ -f /mnt/us/shuku/autostart ] && [ -f /mnt/us/extensions/shuku/bin/start.sh ]; then
         /bin/sh /mnt/us/extensions/shuku/bin/start.sh kiosk
     fi
 end script
@@ -51,7 +56,7 @@ fi
 BIN="/mnt/us/extensions/shuku/bin/shuku-kindle"
 echo "=== $(date) start.sh detached mode=$MODE ==="
 eips -c 2>/dev/null
-eips 2 2 "Starting Shuku ($MODE)..." 2>/dev/null
+eips 2 2 "Starting Shuku..." 2>/dev/null
 
 if [ ! -f "$SHUKU_DIR/config.json" ] && [ -f "/mnt/us/extensions/shuku/bin/config.example.json" ]; then
     cp "/mnt/us/extensions/shuku/bin/config.example.json" "$SHUKU_DIR/config.json"
@@ -61,12 +66,11 @@ fi
 lipc-set-prop com.lab126.cmd wirelessEnable 1 2>/dev/null
 
 if [ "$MODE" = "kiosk" ]; then
+    # Hide Kindle top status bar, pause ONLY awesome + cvm; keep pillow & powerd alive!
+    lipc-set-prop com.lab126.pillow interrogatePillow '{"pillowId": "default_status_bar", "function": "nativeBridge.hideMe();"}' 2>/dev/null
     sleep 1
-    echo "Stopping framework (so powerd handles power button without blocking)..."
-    stop framework 2>/dev/null
-    stop pillow 2>/dev/null
-    stop webreader 2>/dev/null
-    sleep 1
+    echo "Pausing awesome + cvm (keeping pillow & powerd alive)..."
+    killall -STOP awesome cvm 2>/dev/null
 fi
 
 chmod +x "$BIN" 2>/dev/null
@@ -80,10 +84,11 @@ if [ "$RC" -ne 0 ]; then
 fi
 
 if [ "$MODE" = "kiosk" ]; then
-    echo "Starting framework (takes ~20-30s)..."
-    eips -c 2>/dev/null
-    eips 2 2 "Returning to Kindle (~25s)..." 2>/dev/null
-    start framework 2>/dev/null
-    sleep 3
-    start pillow 2>/dev/null
+    echo "Resuming awesome + cvm..."
+    touch /tmp/shuku_no_autostart
+    killall -CONT awesome cvm 2>/dev/null
+    lipc-set-prop com.lab126.pillow interrogatePillow '{"pillowId": "default_status_bar", "function": "nativeBridge.showMe();"}' 2>/dev/null
+    lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home 2>/dev/null
+    sleep 1
+    eips -f "" 2>/dev/null
 fi
