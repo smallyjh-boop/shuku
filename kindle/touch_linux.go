@@ -165,21 +165,20 @@ func OpenTouch(screenW, screenH int) (*TouchReader, error) {
 	for _, kf := range tr.keyFiles {
 		go tr.readPowerKeyLoop(kf)
 	}
-	go tr.watchPowerdEvent("goingToScreenSaver", TouchSleepNow)
-	go tr.watchPowerdEvent("outOfScreenSaver", TouchWakeNow)
-	go tr.watchPowerdEvent("resuming", TouchWakeNow)
+	go tr.watchPowerdAll()
 	return tr, nil
 }
 
-// watchPowerdEvent subscribes to a single Kindle powerd LIPC event using exact KPW1 syntax.
-func (t *TouchReader) watchPowerdEvent(eventName string, kind TouchKind) {
+// watchPowerdAll subscribes to ALL com.lab126.powerd events.
+// NOTE: KPW1 5.6.1.1 lipc-wait-event forbids "-s 0" (must be >0); omitting -s waits indefinitely.
+func (t *TouchReader) watchPowerdAll() {
 	for {
 		select {
 		case <-t.done:
 			return
 		default:
 		}
-		cmd := exec.Command("lipc-wait-event", "-m", "-s", "0", "com.lab126.powerd", eventName)
+		cmd := exec.Command("lipc-wait-event", "-m", "com.lab126.powerd", "*")
 		stdout, err := cmd.StdoutPipe()
 		if err != nil {
 			time.Sleep(3 * time.Second)
@@ -198,8 +197,15 @@ func (t *TouchReader) watchPowerdEvent(eventName string, kind TouchKind) {
 		sc := bufio.NewScanner(stdout)
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
-			log.Printf("powerd[%s]: %s", eventName, line)
-			t.emit(TouchEvent{Kind: kind})
+			log.Printf("powerd: %s", line)
+			switch {
+			case strings.Contains(line, "goingToScreenSaver") || strings.Contains(line, "suspending"):
+				t.emit(TouchEvent{Kind: TouchSleepNow})
+			case strings.Contains(line, "outOfScreenSaver") || strings.Contains(line, "resuming"):
+				t.emit(TouchEvent{Kind: TouchWakeNow})
+			case strings.Contains(line, "shutdownAlert") || strings.Contains(line, "powerButtonHeld") || strings.Contains(line, "userShutdown"):
+				t.emit(TouchEvent{Kind: TouchPowerLong})
+			}
 		}
 		_ = cmd.Wait()
 		time.Sleep(1 * time.Second)
