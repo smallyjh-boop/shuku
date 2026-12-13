@@ -18,16 +18,19 @@ type View interface {
 }
 
 type App struct {
-	cfgPath    string
-	cfg        Config
-	api        *API
-	cache      *DiskCache
-	screen     *Screen
-	canvas     *Canvas
-	touch      *TouchReader
-	view       View
-	brightness int
-	quit       bool
+	cfgPath     string
+	cfg         Config
+	api         *API
+	cache       *DiskCache
+	screen      *Screen
+	canvas      *Canvas
+	touch       *TouchReader
+	view        View
+	brightness  int
+	savedBright int
+	sleeping    bool
+	powerMenu   bool
+	quit        bool
 }
 
 func (a *App) adjustBrightness(delta int) {
@@ -179,6 +182,31 @@ func main() {
 			if app.quit {
 				break
 			}
+			continue
+		}
+		if ev.Kind == TouchPowerShort {
+			if app.powerMenu {
+				app.powerMenu = false
+				if app.view != nil {
+					app.view.Render(true)
+				}
+			} else if app.sleeping {
+				app.wakeUp()
+			} else {
+				app.enterSleep()
+			}
+			continue
+		}
+		if ev.Kind == TouchPowerLong {
+			app.showPowerMenu()
+			continue
+		}
+		if app.sleeping {
+			// Ignore accidental touches while screen is asleep
+			continue
+		}
+		if app.powerMenu {
+			app.handlePowerMenu(ev)
 			continue
 		}
 		if app.view != nil {

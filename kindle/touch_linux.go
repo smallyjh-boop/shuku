@@ -7,9 +7,12 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -21,6 +24,8 @@ const (
 	TouchSwipeRight
 	TouchSwipeUp
 	TouchSwipeDown
+	TouchPowerShort
+	TouchPowerLong
 )
 
 type TouchEvent struct {
@@ -29,17 +34,17 @@ type TouchEvent struct {
 }
 
 const (
-	evSyn       = 0x00
-	evKey       = 0x01
-	evAbs       = 0x03
-	btnTouch    = 0x14a
-	absX        = 0x00
-	absY        = 0x01
-	absMtPosX   = 0x35
-	absMtPosY   = 0x36
-	absMtTrack  = 0x39
-	evBitMax    = 0x1f
-	absBitMax   = 0x3f
+	evSyn      = 0x00
+	evKey      = 0x01
+	evAbs      = 0x03
+	keyPower   = 116 // KEY_POWER
+	keySleep   = 142 // KEY_SLEEP
+	btnTouch   = 0x14a
+	absX       = 0x00
+	absY       = 0x01
+	absMtPosX  = 0x35
+	absMtPosY  = 0x36
+	absMtTrack = 0x39
 )
 
 type inputEvent struct {
@@ -68,14 +73,27 @@ func eviocgabs(abs uintptr) uintptr {
 }
 
 type TouchReader struct {
-	file             *os.File
+	touchFile        *os.File
+	keyFiles         []*os.File
 	screenW, screenH int
 	minX, maxX       int
 	minY, maxY       int
 	useMT            bool
+	evCh             chan TouchEvent
+	done             chan struct{}
+	closeOnce        sync.Once
 }
 
 func OpenTouch(screenW, screenH int) (*TouchReader, error) {
+	tr := &TouchReader{
+		screenW: screenW,
+		screenH: screenH,
+		maxX:    screenW,
+		maxY:    screenH,
+		evCh:    make(chan TouchEvent, 16),
+		done:    make(chan struct{}),
+	}
+
 	matches, _ := filepath.Glob("/dev/input/event*")
 	for _, dev := range matches {
 		f, err := os.Open(dev)
@@ -84,51 +102,98 @@ func OpenTouch(screenW, screenH int) (*TouchReader, error) {
 		}
 		var evBits [4]byte
 		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), eviocgbit(0, uintptr(len(evBits))), uintptr(unsafe.Pointer(&evBits[0])))
-		if errno != 0 || (evBits[0]&(1<<evAbs)) == 0 {
-			f.Close()
-			continue
-		}
-		var absBits [8]byte
-		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), eviocgbit(evAbs, uintptr(len(absBits))), uintptr(unsafe.Pointer(&absBits[0])))
 		if errno != 0 {
 			f.Close()
 			continue
 		}
-		hasMT := (absBits[absMtPosX/8] & (1 << (absMtPosX % 8))) != 0
-		hasSingle := (absBits[absX/8] & (1 << (absX % 8))) != 0
-		if !hasMT && !hasSingle {
+
+		used := false
+		// Check touchscreen (EV_ABS)
+		if tr.touchFile == nil && (evBits[0]&(1<<evAbs)) != 0 {
+			var absBits [8]byte
+			_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), eviocgbit(evAbs, uintptr(len(absBits))), uintptr(unsafe.Pointer(&absBits[0])))
+			if errno == 0 {
+				hasMT := (absBits[absMtPosX/8] & (1 << (absMtPosX % 8))) != 0
+				hasSingle := (absBits[absX/8] & (1 << (absX % 8))) != 0
+				if hasMT || hasSingle {
+					tr.touchFile = f
+					tr.useMT = hasMT
+					var infoX, infoY inputAbsInfo
+					codeX, codeY := uintptr(absX), uintptr(absY)
+					if hasMT {
+						codeX, codeY = absMtPosX, absMtPosY
+					}
+					if _, _, e1 := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), eviocgabs(codeX), uintptr(unsafe.Pointer(&infoX))); e1 == 0 && infoX.Maximum > infoX.Minimum {
+						tr.minX = int(infoX.Minimum)
+						tr.maxX = int(infoX.Maximum)
+					}
+					if _, _, e2 := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), eviocgabs(codeY), uintptr(unsafe.Pointer(&infoY))); e2 == 0 && infoY.Maximum > infoY.Minimum {
+						tr.minY = int(infoY.Minimum)
+						tr.maxY = int(infoY.Maximum)
+					}
+					log.Printf("touch device: %s (mt=%v x=%d..%d y=%d..%d)", dev, hasMT, tr.minX, tr.maxX, tr.minY, tr.maxY)
+					used = true
+				}
+			}
+		}
+
+		// Check physical power button (EV_KEY with KEY_POWER or KEY_SLEEP)
+		if !used && (evBits[0]&(1<<evKey)) != 0 {
+			var keyBits [32]byte
+			_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), eviocgbit(evKey, uintptr(len(keyBits))), uintptr(unsafe.Pointer(&keyBits[0])))
+			if errno == 0 {
+				hasPower := (keyBits[keyPower/8] & (1 << (keyPower % 8))) != 0
+				hasSleep := (keyBits[keySleep/8] & (1 << (keySleep % 8))) != 0
+				if hasPower || hasSleep {
+					tr.keyFiles = append(tr.keyFiles, f)
+					log.Printf("power key device: %s (power=%v sleep=%v)", dev, hasPower, hasSleep)
+					used = true
+				}
+			}
+		}
+
+		if !used {
 			f.Close()
-			continue
 		}
-		tr := &TouchReader{
-			file:    f,
-			screenW: screenW,
-			screenH: screenH,
-			maxX:    screenW,
-			maxY:    screenH,
-			useMT:   hasMT,
-		}
-		var infoX, infoY inputAbsInfo
-		codeX, codeY := uintptr(absX), uintptr(absY)
-		if hasMT {
-			codeX, codeY = absMtPosX, absMtPosY
-		}
-		if _, _, e1 := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), eviocgabs(codeX), uintptr(unsafe.Pointer(&infoX))); e1 == 0 && infoX.Maximum > infoX.Minimum {
-			tr.minX = int(infoX.Minimum)
-			tr.maxX = int(infoX.Maximum)
-		}
-		if _, _, e2 := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), eviocgabs(codeY), uintptr(unsafe.Pointer(&infoY))); e2 == 0 && infoY.Maximum > infoY.Minimum {
-			tr.minY = int(infoY.Minimum)
-			tr.maxY = int(infoY.Maximum)
-		}
-		return tr, nil
 	}
-	return nil, fmt.Errorf("未找到触摸屏输入设备 /dev/input/event*")
+
+	if tr.touchFile == nil {
+		tr.Close()
+		return nil, fmt.Errorf("未找到触摸屏输入设备 /dev/input/event*")
+	}
+
+	go tr.readTouchLoop()
+	for _, kf := range tr.keyFiles {
+		go tr.readPowerKeyLoop(kf)
+	}
+	return tr, nil
 }
 
 func (t *TouchReader) Close() {
-	if t != nil && t.file != nil {
-		t.file.Close()
+	t.closeOnce.Do(func() {
+		close(t.done)
+		if t.touchFile != nil {
+			t.touchFile.Close()
+		}
+		for _, kf := range t.keyFiles {
+			kf.Close()
+		}
+	})
+}
+
+func (t *TouchReader) emit(ev TouchEvent) {
+	select {
+	case t.evCh <- ev:
+	case <-t.done:
+	}
+}
+
+func (t *TouchReader) Next() (TouchEvent, error) {
+	select {
+	case ev := <-t.evCh:
+		return ev, nil
+	case <-t.done:
+		return TouchEvent{}, io.EOF
 	}
 }
 
@@ -146,8 +211,7 @@ func (t *TouchReader) scale(raw, min, max, size int) int {
 	return v
 }
 
-// Next blocks until a complete touch gesture (tap or swipe) is released.
-func (t *TouchReader) Next() (TouchEvent, error) {
+func (t *TouchReader) readTouchLoop() {
 	var (
 		down       bool
 		haveStart  bool
@@ -159,11 +223,16 @@ func (t *TouchReader) Next() (TouchEvent, error) {
 	)
 	var ev inputEvent
 	for {
-		if err := binary.Read(t.file, binary.LittleEndian, &ev); err != nil {
-			if err == io.EOF {
-				continue
+		if err := binary.Read(t.touchFile, binary.LittleEndian, &ev); err != nil {
+			select {
+			case <-t.done:
+				return
+			default:
+				if err == io.EOF {
+					continue
+				}
+				return
 			}
-			return TouchEvent{}, err
 		}
 		switch ev.Type {
 		case evAbs:
@@ -177,7 +246,7 @@ func (t *TouchReader) Next() (TouchEvent, error) {
 			case absMtTrack:
 				if ev.Value == -1 {
 					if down && haveStart {
-						return classifyGesture(startX, startY, curX, curY), nil
+						t.emit(classifyGesture(startX, startY, curX, curY))
 					}
 					down = false
 					haveStart = false
@@ -193,7 +262,7 @@ func (t *TouchReader) Next() (TouchEvent, error) {
 					gotX, gotY = false, false
 				} else if ev.Value == 0 {
 					if down && haveStart {
-						return classifyGesture(startX, startY, curX, curY), nil
+						t.emit(classifyGesture(startX, startY, curX, curY))
 					}
 					down = false
 					haveStart = false
@@ -205,6 +274,66 @@ func (t *TouchReader) Next() (TouchEvent, error) {
 				haveStart = true
 			}
 		}
+	}
+}
+
+func (t *TouchReader) readPowerKeyLoop(f *os.File) {
+	var (
+		ev        inputEvent
+		mu        sync.Mutex
+		pressing  bool
+		longFired bool
+		timer     *time.Timer
+	)
+	for {
+		if err := binary.Read(f, binary.LittleEndian, &ev); err != nil {
+			select {
+			case <-t.done:
+				return
+			default:
+				if err == io.EOF {
+					continue
+				}
+				return
+			}
+		}
+		if ev.Type != evKey || (ev.Code != keyPower && ev.Code != keySleep) {
+			continue
+		}
+		mu.Lock()
+		if ev.Value == 1 {
+			// Pressed down: trigger long-press menu after 1.2s while held
+			pressing = true
+			longFired = false
+			if timer != nil {
+				timer.Stop()
+			}
+			timer = time.AfterFunc(1200*time.Millisecond, func() {
+				mu.Lock()
+				if pressing && !longFired {
+					longFired = true
+					mu.Unlock()
+					t.emit(TouchEvent{Kind: TouchPowerLong})
+					return
+				}
+				mu.Unlock()
+			})
+		} else if ev.Value == 0 {
+			// Released
+			if timer != nil {
+				timer.Stop()
+				timer = nil
+			}
+			wasShort := pressing && !longFired
+			pressing = false
+			longFired = false
+			if wasShort {
+				mu.Unlock()
+				t.emit(TouchEvent{Kind: TouchPowerShort})
+				continue
+			}
+		}
+		mu.Unlock()
 	}
 }
 

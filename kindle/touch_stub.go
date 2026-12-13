@@ -13,6 +13,8 @@ const (
 	TouchSwipeRight
 	TouchSwipeUp
 	TouchSwipeDown
+	TouchPowerShort
+	TouchPowerLong
 )
 
 type TouchEvent struct {
