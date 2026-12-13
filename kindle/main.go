@@ -184,6 +184,14 @@ func main() {
 			}
 			continue
 		}
+		if ev.Kind == TouchSleepNow {
+			app.enterSleep()
+			continue
+		}
+		if ev.Kind == TouchWakeNow {
+			app.wakeUp()
+			continue
+		}
 		if ev.Kind == TouchPowerShort {
 			if app.powerMenu {
 				app.powerMenu = false

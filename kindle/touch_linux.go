@@ -4,12 +4,15 @@
 package main
 
 import (
+	"bufio"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -26,6 +29,8 @@ const (
 	TouchSwipeDown
 	TouchPowerShort
 	TouchPowerLong
+	TouchSleepNow
+	TouchWakeNow
 )
 
 type TouchEvent struct {
@@ -160,7 +165,50 @@ func OpenTouch(screenW, screenH int) (*TouchReader, error) {
 	for _, kf := range tr.keyFiles {
 		go tr.readPowerKeyLoop(kf)
 	}
+	go tr.readLipcPowerLoop()
 	return tr, nil
+}
+
+// readLipcPowerLoop listens to Kindle powerd LIPC events (short press power button -> goingToScreenSaver / outOfScreenSaver).
+func (t *TouchReader) readLipcPowerLoop() {
+	for {
+		select {
+		case <-t.done:
+			return
+		default:
+		}
+		cmd := exec.Command("lipc-wait-event", "-m", "com.lab126.powerd", "goingToScreenSaver,outOfScreenSaver,suspending,resuming,powerButtonPressed")
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			time.Sleep(3 * time.Second)
+			continue
+		}
+		if err := cmd.Start(); err != nil {
+			time.Sleep(3 * time.Second)
+			continue
+		}
+		go func(c *exec.Cmd) {
+			<-t.done
+			if c.Process != nil {
+				_ = c.Process.Kill()
+			}
+		}(cmd)
+		sc := bufio.NewScanner(stdout)
+		for sc.Scan() {
+			line := sc.Text()
+			log.Printf("powerd event: %s", line)
+			switch {
+			case strings.Contains(line, "goingToScreenSaver") || strings.Contains(line, "suspending"):
+				t.emit(TouchEvent{Kind: TouchSleepNow})
+			case strings.Contains(line, "outOfScreenSaver") || strings.Contains(line, "resuming"):
+				t.emit(TouchEvent{Kind: TouchWakeNow})
+			case strings.Contains(line, "powerButtonPressed"):
+				t.emit(TouchEvent{Kind: TouchPowerShort})
+			}
+		}
+		_ = cmd.Wait()
+		time.Sleep(1 * time.Second)
+	}
 }
 
 func (t *TouchReader) Close() {

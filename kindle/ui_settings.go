@@ -129,9 +129,10 @@ func (v *SettingsView) Render(full bool) {
 		c.DrawTextCenter(Rect{28, 754, c.W - 56, 44}, v.status, 20, 40)
 	}
 
-	// Bottom: Return to native Kindle
+	// Bottom: Power Menu & Return to native Kindle
 	c.HLine(0, c.H-120, c.W, 1, 180)
-	c.DrawButton(Rect{28, c.H - 96, c.W - 56, 68}, "退出书库，返回原生 Kindle", 24, false)
+	c.DrawButton(Rect{28, c.H - 96, hw, 68}, "电源选项（休眠/关机）", 21, false)
+	c.DrawButton(Rect{28 + hw + 16, c.H - 96, hw, 68}, "退回原生 Kindle", 22, false)
 
 	v.app.screen.Blit(c.Img, full)
 }
@@ -225,8 +226,12 @@ func (v *SettingsView) Handle(ev TouchEvent) {
 		v.Render(true)
 		return
 	}
-	// Exit to native Kindle
-	if (Rect{28, c.H - 96, c.W - 56, 68}).Contains(ev.X, ev.Y) {
+	// Power Menu or Exit to native Kindle
+	if (Rect{28, c.H - 96, hw, 68}).Contains(ev.X, ev.Y) {
+		v.app.showPowerMenu()
+		return
+	}
+	if (Rect{28 + hw + 16, c.H - 96, hw, 68}).Contains(ev.X, ev.Y) {
 		v.app.quit = true
 		return
 	}

@@ -17,19 +17,31 @@ fi
 trap '' HUP TERM INT
 
 # Auto-sync boot autostart service according to flag file /mnt/us/shuku/autostart
-if [ -f "$SHUKU_DIR/autostart" ] && [ ! -f "$UPSTART_FILE" ]; then
-    mntroot rw 2>/dev/null
-    cat > "$UPSTART_FILE" << 'EOF'
+# Wait until Kindle's native UI is fully booted before pausing it so Exit always restores cleanly!
+if [ -f "$SHUKU_DIR/autostart" ]; then
+    if [ ! -f "$UPSTART_FILE" ] || ! grep -q "activeApp" "$UPSTART_FILE" 2>/dev/null; then
+        mntroot rw 2>/dev/null
+        cat > "$UPSTART_FILE" << 'EOF'
 start on started framework
 script
-    sleep 12
+    i=0
+    while [ "$i" -lt 45 ]; do
+        APP=$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null)
+        if [ -n "$APP" ]; then
+            break
+        fi
+        sleep 2
+        i=$((i + 2))
+    done
+    sleep 4
     if [ -f /mnt/us/shuku/autostart ] && [ -f /mnt/us/extensions/shuku/bin/start.sh ]; then
         /bin/sh /mnt/us/extensions/shuku/bin/start.sh kiosk
     fi
 end script
 EOF
-    mntroot ro 2>/dev/null
-    echo "Installed boot autostart: $UPSTART_FILE"
+        mntroot ro 2>/dev/null
+        echo "Updated boot autostart: $UPSTART_FILE"
+    fi
 elif [ ! -f "$SHUKU_DIR/autostart" ] && [ -f "$UPSTART_FILE" ]; then
     mntroot rw 2>/dev/null
     rm -f "$UPSTART_FILE"
@@ -39,6 +51,7 @@ fi
 
 BIN="/mnt/us/extensions/shuku/bin/shuku-kindle"
 echo "=== $(date) start.sh detached mode=$MODE ==="
+echo "input nodes: $(ls /dev/input/ 2>/dev/null | tr '\n' ' ')"
 eips -c 2>/dev/null
 eips 2 2 "Starting Shuku ($MODE)..." 2>/dev/null
 

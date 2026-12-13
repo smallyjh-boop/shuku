@@ -15,6 +15,8 @@ const (
 	TouchSwipeDown
 	TouchPowerShort
 	TouchPowerLong
+	TouchSleepNow
+	TouchWakeNow
 )
 
 type TouchEvent struct {
