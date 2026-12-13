@@ -48,6 +48,12 @@ func (a *App) openShelf() {
 	sv.Load()
 }
 
+func (a *App) openSettings() {
+	sv := &SettingsView{app: a}
+	a.view = sv
+	sv.Render(true)
+}
+
 func (a *App) openBook(b BookItem) {
 	// Comics use ImageReaderView directly
 	if b.Kind == "comic" {

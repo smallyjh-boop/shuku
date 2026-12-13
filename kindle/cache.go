@@ -68,6 +68,17 @@ func (c *DiskCache) ImagePageKey(kind string, fileID int64, page int) string {
 	return filepath.Join(fmt.Sprintf("%s_%d", kind, fileID), fmt.Sprintf("p_%d.img", page))
 }
 
+func (c *DiskCache) CoverKey(bookID int64) string {
+	return filepath.Join("covers", fmt.Sprintf("c_%d.jpg", bookID))
+}
+
+func (c *DiskCache) ClearAll() {
+	entries, _ := os.ReadDir(c.dir)
+	for _, e := range entries {
+		_ = os.RemoveAll(filepath.Join(c.dir, e.Name()))
+	}
+}
+
 func (c *DiskCache) trim() {
 	type entry struct {
 		path string

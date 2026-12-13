@@ -215,15 +215,15 @@ func (v *TextReaderView) Render(full bool) {
 		}
 	}
 
-	// Footer status bar
+	// Footer status bar (chapter title + page/percent + current clock)
 	footY := c.H - 42
-	c.HLine(padX, footY-8, c.W-padX*2, 1, 200)
+	c.HLine(padX, footY-8, c.W-padX*2, 1, 210)
 	title := v.book.Title
 	if v.ch != nil && v.ch.Title != "" {
 		title = v.ch.Title
 	}
-	c.DrawTextEllipsis(padX, footY, c.W-260, title, 18, 95)
-	rightInfo := fmt.Sprintf("%d/%d  ·  %.1f%%", v.pageIdx+1, len(v.pages), v.currentPercent()*100)
+	c.DrawTextEllipsis(padX, footY, c.W-310, title, 18, 95)
+	rightInfo := fmt.Sprintf("%d/%d · %.1f%% · %s", v.pageIdx+1, len(v.pages), v.currentPercent()*100, time.Now().Format("15:04"))
 	rw := c.Measure(rightInfo, 18)
 	c.DrawText(c.W-padX-rw, footY, rightInfo, 18, 80)
 
@@ -265,9 +265,10 @@ func (v *TextReaderView) drawMenuOverlay() {
 	c.DrawButton(Rect{24 + 3*(bw+10), y2, bw, 58}, "同步进度", 20, false)
 
 	y3 := py + 192
-	hw := (c.W - 48 - 10) / 2
-	c.DrawButton(Rect{24, y3, hw, 56}, "上一章", 20, false)
-	c.DrawButton(Rect{24 + hw + 10, y3, hw, 56}, "下一章", 20, false)
+	tw := (c.W - 48 - 20) / 3
+	c.DrawButton(Rect{24, y3, tw, 56}, "上一章", 20, false)
+	c.DrawButton(Rect{24 + tw + 10, y3, tw, 56}, "切换行距", 20, false)
+	c.DrawButton(Rect{24 + 2*(tw+10), y3, tw, 56}, "下一章", 20, false)
 }
 
 func (v *TextReaderView) renderTOC(full bool) {
@@ -406,8 +407,8 @@ func (v *TextReaderView) Handle(ev TouchEvent) {
 			return
 		}
 		y3 := py + 192
-		hw := (c.W - 48 - 10) / 2
-		if (Rect{24, y3, hw, 56}).Contains(ev.X, ev.Y) {
+		tw := (c.W - 48 - 20) / 3
+		if (Rect{24, y3, tw, 56}).Contains(ev.X, ev.Y) {
 			if v.chIdx > 0 {
 				v.menuOpen = false
 				v.showLoading("加载上一章...")
@@ -418,7 +419,24 @@ func (v *TextReaderView) Handle(ev TouchEvent) {
 			}
 			return
 		}
-		if (Rect{24 + hw + 10, y3, hw, 56}).Contains(ev.X, ev.Y) {
+		if (Rect{24 + tw + 10, y3, tw, 56}).Contains(ev.X, ev.Y) {
+			frac := float64(v.pageIdx) / float64(maxInt(1, len(v.pages)))
+			switch {
+			case v.app.cfg.LineHeight < 1.45:
+				v.app.cfg.LineHeight = 1.55
+			case v.app.cfg.LineHeight < 1.70:
+				v.app.cfg.LineHeight = 1.80
+			default:
+				v.app.cfg.LineHeight = 1.35
+			}
+			_ = saveConfig(v.app.cfgPath, v.app.cfg)
+			v.paginate()
+			v.pageIdx = int(frac * float64(len(v.pages)))
+			v.statusMsg = fmt.Sprintf("行距已调至 %.2f", v.app.cfg.LineHeight)
+			v.Render(true)
+			return
+		}
+		if (Rect{24 + 2*(tw+10), y3, tw, 56}).Contains(ev.X, ev.Y) {
 			if v.chIdx+1 < len(v.meta.Chapters) {
 				v.menuOpen = false
 				v.showLoading("加载下一章...")

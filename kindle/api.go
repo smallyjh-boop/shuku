@@ -217,11 +217,12 @@ type BookItem struct {
 	ID        int64   `json:"id"`
 	Title     string  `json:"title"`
 	Author    string  `json:"author"`
-	Kind      string  `json:"kind"`      // "book" | "comic"
-	Formats   string  `json:"formats"`   // comma-separated
+	Kind      string  `json:"kind"` // "book" | "comic"
+	Cover     string  `json:"cover"`
+	Formats   string  `json:"formats"` // comma-separated
 	ReadState string  `json:"read_state"`
 	Percent   float64 `json:"percent"`
-	UpdatedAt int64   `json:"updated_at"`
+	UpdatedAt int64   `json:"last_read"`
 }
 
 type BooksResp struct {
@@ -229,23 +230,36 @@ type BooksResp struct {
 	Books []BookItem `json:"items"`
 }
 
-func (a *API) ListBooks(tab string, limit, offset int) (*BooksResp, error) {
+func (a *API) ListBooks(tab, sortBy, query string, limit, offset int) (*BooksResp, error) {
 	q := url.Values{}
 	q.Set("limit", fmt.Sprintf("%d", limit))
 	q.Set("offset", fmt.Sprintf("%d", offset))
-	switch tab {
-	case "reading":
-		q.Set("reading", "1")
-	case "book":
-		q.Set("kind", "book")
-	case "comic":
-		q.Set("kind", "comic")
+	if sortBy != "" && sortBy != "recent" {
+		q.Set("sort", sortBy)
+	}
+	if strings.TrimSpace(query) != "" {
+		q.Set("q", strings.TrimSpace(query))
+	} else {
+		switch tab {
+		case "reading":
+			q.Set("reading", "1")
+		case "book":
+			q.Set("kind", "book")
+		case "comic":
+			q.Set("kind", "comic")
+		case "want":
+			q.Set("want", "1")
+		}
 	}
 	var resp BooksResp
 	if err := a.doJSON("GET", "/api/books?"+q.Encode(), nil, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
+}
+
+func (a *API) GetCover(bookID int64, width int) ([]byte, error) {
+	return a.GetBytes(fmt.Sprintf("/api/books/%d/cover?w=%d", bookID, width))
 }
 
 type BookFile struct {
