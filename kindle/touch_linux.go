@@ -137,19 +137,13 @@ func OpenTouch(screenW, screenH int) (*TouchReader, error) {
 			}
 		}
 
-		// Check physical power button (EV_KEY with KEY_POWER or KEY_SLEEP)
-		if !used && (evBits[0]&(1<<evKey)) != 0 {
-			var keyBits [32]byte
-			_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), eviocgbit(evKey, uintptr(len(keyBits))), uintptr(unsafe.Pointer(&keyBits[0])))
-			if errno == 0 {
-				hasPower := (keyBits[keyPower/8] & (1 << (keyPower % 8))) != 0
-				hasSleep := (keyBits[keySleep/8] & (1 << (keySleep % 8))) != 0
-				if hasPower || hasSleep {
-					tr.keyFiles = append(tr.keyFiles, f)
-					log.Printf("power key device: %s (power=%v sleep=%v)", dev, hasPower, hasSleep)
-					used = true
-				}
-			}
+		// On KPW1, the power button is the ONLY physical button on the device.
+		// Open every non-touch /dev/input/event* device without strict key-bit filtering
+		// so we never miss vendor-specific power key codes.
+		if !used {
+			tr.keyFiles = append(tr.keyFiles, f)
+			log.Printf("button/event device: %s (evBits=%x)", dev, evBits[0])
+			used = true
 		}
 
 		if !used {
@@ -297,9 +291,10 @@ func (t *TouchReader) readPowerKeyLoop(f *os.File) {
 				return
 			}
 		}
-		if ev.Type != evKey || (ev.Code != keyPower && ev.Code != keySleep) {
+		if ev.Type != evKey || ev.Code == 0 || ev.Code == btnTouch {
 			continue
 		}
+		log.Printf("power key event: code=%d val=%d", ev.Code, ev.Value)
 		mu.Lock()
 		if ev.Value == 1 {
 			// Pressed down: trigger long-press menu after 1.2s while held
