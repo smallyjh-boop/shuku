@@ -15,6 +15,7 @@ type Config struct {
 	FontSize         float64 `json:"font_size"`
 	LineHeight       float64 `json:"line_height"`
 	FullRefreshEvery int     `json:"full_refresh_every"`
+	Brightness       int     `json:"brightness"`
 	CacheDir         string  `json:"cache_dir"`
 	CacheMaxMB       int     `json:"cache_max_mb"`
 }
@@ -27,6 +28,7 @@ func defaultConfig(baseDir string) Config {
 		FontSize:         28,
 		LineHeight:       1.55,
 		FullRefreshEvery: 6,
+		Brightness:       -1,
 		CacheDir:         filepath.Join(baseDir, "cache"),
 		CacheMaxMB:       80,
 	}

@@ -55,10 +55,13 @@ func (v *ShelfView) Render(full bool) {
 	// Header
 	c.FillRect(Rect{0, 0, c.W, 70}, 242)
 	c.HLine(0, 70, c.W, 2, 40)
-	c.DrawText(24, 18, "书库 Shuku", 30, 0)
-	c.DrawButton(Rect{c.W - 320, 12, 92, 46}, "刷新", 20, false)
-	c.DrawButton(Rect{c.W - 218, 12, 92, 46}, "配对", 20, false)
-	c.DrawButton(Rect{c.W - 116, 12, 92, 46}, "退出", 20, false)
+	c.DrawText(20, 18, "书库 Shuku", 28, 0)
+	c.DrawButton(Rect{c.W - 500, 12, 76, 46}, "亮-", 20, false)
+	c.DrawTextCenter(Rect{c.W - 424, 12, 62, 46}, fmt.Sprintf("%d", v.app.brightness), 20, 30)
+	c.DrawButton(Rect{c.W - 362, 12, 76, 46}, "亮+", 20, false)
+	c.DrawButton(Rect{c.W - 276, 12, 82, 46}, "刷新", 20, false)
+	c.DrawButton(Rect{c.W - 186, 12, 82, 46}, "配对", 20, false)
+	c.DrawButton(Rect{c.W - 96, 12, 82, 46}, "退出", 20, false)
 
 	// Tabs
 	tabs := []struct {
@@ -154,16 +157,26 @@ func (v *ShelfView) Handle(ev TouchEvent) {
 		return
 	case TouchTap:
 		// Header buttons
-		if (Rect{c.W - 320, 12, 92, 46}).Contains(ev.X, ev.Y) {
+		if (Rect{c.W - 500, 12, 76, 46}).Contains(ev.X, ev.Y) {
+			v.app.adjustBrightness(-2)
+			v.Render(false)
+			return
+		}
+		if (Rect{c.W - 362, 12, 76, 46}).Contains(ev.X, ev.Y) {
+			v.app.adjustBrightness(2)
+			v.Render(false)
+			return
+		}
+		if (Rect{c.W - 276, 12, 82, 46}).Contains(ev.X, ev.Y) {
 			v.app.api.Probe()
 			v.Load()
 			return
 		}
-		if (Rect{c.W - 218, 12, 92, 46}).Contains(ev.X, ev.Y) {
+		if (Rect{c.W - 186, 12, 82, 46}).Contains(ev.X, ev.Y) {
 			v.app.openPair("")
 			return
 		}
-		if (Rect{c.W - 116, 12, 92, 46}).Contains(ev.X, ev.Y) {
+		if (Rect{c.W - 96, 12, 82, 46}).Contains(ev.X, ev.Y) {
 			v.app.quit = true
 			return
 		}

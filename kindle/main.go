@@ -18,15 +18,22 @@ type View interface {
 }
 
 type App struct {
-	cfgPath string
-	cfg     Config
-	api     *API
-	cache   *DiskCache
-	screen  *Screen
-	canvas  *Canvas
-	touch   *TouchReader
-	view    View
-	quit    bool
+	cfgPath    string
+	cfg        Config
+	api        *API
+	cache      *DiskCache
+	screen     *Screen
+	canvas     *Canvas
+	touch      *TouchReader
+	view       View
+	brightness int
+	quit       bool
+}
+
+func (a *App) adjustBrightness(delta int) {
+	a.brightness = SetBrightness(a.brightness + delta)
+	a.cfg.Brightness = a.brightness
+	_ = saveConfig(a.cfgPath, a.cfg)
 }
 
 func (a *App) openPair(msg string) {
@@ -98,24 +105,32 @@ func main() {
 	flag.Parse()
 
 	cfg := loadConfig(*cfgPath)
+	log.Printf("starting shuku-kindle config=%s lan=%s", *cfgPath, cfg.LanURL)
 	screen, err := OpenScreen(cfg.FullRefreshEvery)
 	if err != nil {
 		log.Fatalf("初始化屏幕失败: %v", err)
 	}
 	defer screen.Close()
+	log.Printf("screen opened %dx%d", screen.Width, screen.Height)
 
 	canvas, err := NewCanvas(screen.Width, screen.Height, cfg.FontPath)
 	if err != nil {
 		log.Fatalf("初始化字体失败: %v", err)
 	}
+	log.Printf("font loaded OK")
 
+	curBright := GetBrightness()
+	if cfg.Brightness >= 0 {
+		curBright = SetBrightness(cfg.Brightness)
+	}
 	app := &App{
-		cfgPath: *cfgPath,
-		cfg:     cfg,
-		api:     NewAPI(cfg),
-		cache:   NewDiskCache(cfg.CacheDir, cfg.CacheMaxMB),
-		screen:  screen,
-		canvas:  canvas,
+		cfgPath:    *cfgPath,
+		cfg:        cfg,
+		api:        NewAPI(cfg),
+		cache:      NewDiskCache(cfg.CacheDir, cfg.CacheMaxMB),
+		screen:     screen,
+		canvas:     canvas,
+		brightness: curBright,
 	}
 
 	if *preview != "" {

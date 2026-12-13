@@ -150,15 +150,20 @@ func (v *ImageReaderView) Render(full bool) {
 		c.DrawButton(Rect{16, 12, 132, 50}, "< 书架", 22, false)
 		c.DrawTextEllipsis(164, 24, c.W-180, v.book.Title, 24, 0)
 
-		py := c.H - 126
-		c.FillRect(Rect{0, py, c.W, 126}, 245)
+		py := c.H - 196
+		c.FillRect(Rect{0, py, c.W, 196}, 245)
 		c.HLine(0, py, c.W, 2, 20)
 		bw := (c.W - 48 - 30) / 4
-		y1 := py + 34
+		y1 := py + 24
 		c.DrawButton(Rect{24, y1, bw, 58}, "-10 页", 22, false)
 		c.DrawButton(Rect{24 + bw + 10, y1, bw, 58}, "+10 页", 22, false)
 		c.DrawButton(Rect{24 + 2*(bw+10), y1, bw, 58}, "全刷", 22, false)
 		c.DrawButton(Rect{24 + 3*(bw+10), y1, bw, 58}, "同步", 22, false)
+		y2 := py + 104
+		c.DrawButton(Rect{24, y2, bw, 58}, "背光 关", 20, v.app.brightness == 0)
+		c.DrawButton(Rect{24 + bw + 10, y2, bw, 58}, "亮度 -", 22, false)
+		c.DrawTextCenter(Rect{24 + 2*(bw+10), y2, bw, 58}, fmt.Sprintf("背光 %d/24", v.app.brightness), 20, 40)
+		c.DrawButton(Rect{24 + 3*(bw+10), y2, bw, 58}, "亮度 +", 22, false)
 	}
 
 	v.app.screen.Blit(c.Img, full)
@@ -186,9 +191,9 @@ func (v *ImageReaderView) Handle(ev TouchEvent) {
 			v.app.openShelf()
 			return
 		}
-		py := c.H - 126
+		py := c.H - 196
 		bw := (c.W - 48 - 30) / 4
-		y1 := py + 34
+		y1 := py + 24
 		if (Rect{24, y1, bw, 58}).Contains(ev.X, ev.Y) {
 			v.menuOpen = false
 			v.gotoPage(v.page-10, true)
@@ -207,6 +212,22 @@ func (v *ImageReaderView) Handle(ev TouchEvent) {
 		if (Rect{24 + 3*(bw+10), y1, bw, 58}).Contains(ev.X, ev.Y) {
 			v.syncProgress(false)
 			v.menuOpen = false
+			v.Render(false)
+			return
+		}
+		y2 := py + 104
+		if (Rect{24, y2, bw, 58}).Contains(ev.X, ev.Y) {
+			v.app.adjustBrightness(-v.app.brightness)
+			v.Render(false)
+			return
+		}
+		if (Rect{24 + bw + 10, y2, bw, 58}).Contains(ev.X, ev.Y) {
+			v.app.adjustBrightness(-2)
+			v.Render(false)
+			return
+		}
+		if (Rect{24 + 3*(bw+10), y2, bw, 58}).Contains(ev.X, ev.Y) {
+			v.app.adjustBrightness(2)
 			v.Render(false)
 			return
 		}

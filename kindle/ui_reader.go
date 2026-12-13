@@ -242,13 +242,13 @@ func (v *TextReaderView) drawMenuOverlay() {
 	c.DrawTextEllipsis(164, 24, c.W-180, v.book.Title, 24, 0)
 
 	// Bottom panel
-	py := c.H - 196
-	c.FillRect(Rect{0, py, c.W, 196}, 245)
+	py := c.H - 266
+	c.FillRect(Rect{0, py, c.W, 266}, 245)
 	c.HLine(0, py, c.W, 2, 20)
 	if v.statusMsg != "" {
 		c.DrawText(24, py+12, v.statusMsg, 18, 60)
 	} else {
-		c.DrawText(24, py+12, fmt.Sprintf("字号 %.0f · 第 %d/%d 章", v.app.cfg.FontSize, v.chIdx+1, len(v.meta.Chapters)), 18, 60)
+		c.DrawText(24, py+12, fmt.Sprintf("字号 %.0f · 背光 %d/24 · 第 %d/%d 章", v.app.cfg.FontSize, v.app.brightness, v.chIdx+1, len(v.meta.Chapters)), 18, 60)
 	}
 
 	bw := (c.W - 48 - 30) / 4
@@ -259,10 +259,15 @@ func (v *TextReaderView) drawMenuOverlay() {
 	c.DrawButton(Rect{24 + 3*(bw+10), y1, bw, 58}, "全刷", 22, false)
 
 	y2 := py + 120
-	hw := (c.W - 48 - 20) / 3
-	c.DrawButton(Rect{24, y2, hw, 56}, "上一章", 20, false)
-	c.DrawButton(Rect{24 + hw + 10, y2, hw, 56}, "同步进度", 20, false)
-	c.DrawButton(Rect{24 + 2*(hw+10), y2, hw, 56}, "下一章", 20, false)
+	c.DrawButton(Rect{24, y2, bw, 58}, "背光 关", 20, v.app.brightness == 0)
+	c.DrawButton(Rect{24 + (bw + 10), y2, bw, 58}, "亮度 -", 22, false)
+	c.DrawButton(Rect{24 + 2*(bw+10), y2, bw, 58}, "亮度 +", 22, false)
+	c.DrawButton(Rect{24 + 3*(bw+10), y2, bw, 58}, "同步进度", 20, false)
+
+	y3 := py + 192
+	hw := (c.W - 48 - 10) / 2
+	c.DrawButton(Rect{24, y3, hw, 56}, "上一章", 20, false)
+	c.DrawButton(Rect{24 + hw + 10, y3, hw, 56}, "下一章", 20, false)
 }
 
 func (v *TextReaderView) renderTOC(full bool) {
@@ -338,7 +343,7 @@ func (v *TextReaderView) Handle(ev TouchEvent) {
 			v.app.openShelf()
 			return
 		}
-		py := c.H - 196
+		py := c.H - 266
 		bw := (c.W - 48 - 30) / 4
 		y1 := py + 48
 		if (Rect{24, y1, bw, 58}).Contains(ev.X, ev.Y) {
@@ -376,8 +381,33 @@ func (v *TextReaderView) Handle(ev TouchEvent) {
 			return
 		}
 		y2 := py + 120
-		hw := (c.W - 48 - 20) / 3
-		if (Rect{24, y2, hw, 56}).Contains(ev.X, ev.Y) {
+		if (Rect{24, y2, bw, 58}).Contains(ev.X, ev.Y) {
+			v.app.adjustBrightness(-v.app.brightness)
+			v.statusMsg = "背光已关闭"
+			v.Render(false)
+			return
+		}
+		if (Rect{24 + (bw + 10), y2, bw, 58}).Contains(ev.X, ev.Y) {
+			v.app.adjustBrightness(-2)
+			v.statusMsg = fmt.Sprintf("当前背光: %d/24", v.app.brightness)
+			v.Render(false)
+			return
+		}
+		if (Rect{24 + 2*(bw+10), y2, bw, 58}).Contains(ev.X, ev.Y) {
+			v.app.adjustBrightness(2)
+			v.statusMsg = fmt.Sprintf("当前背光: %d/24", v.app.brightness)
+			v.Render(false)
+			return
+		}
+		if (Rect{24 + 3*(bw+10), y2, bw, 58}).Contains(ev.X, ev.Y) {
+			v.syncProgress(false)
+			v.statusMsg = "已同步进度到书库"
+			v.Render(false)
+			return
+		}
+		y3 := py + 192
+		hw := (c.W - 48 - 10) / 2
+		if (Rect{24, y3, hw, 56}).Contains(ev.X, ev.Y) {
 			if v.chIdx > 0 {
 				v.menuOpen = false
 				v.showLoading("加载上一章...")
@@ -388,13 +418,7 @@ func (v *TextReaderView) Handle(ev TouchEvent) {
 			}
 			return
 		}
-		if (Rect{24 + hw + 10, y2, hw, 56}).Contains(ev.X, ev.Y) {
-			v.syncProgress(false)
-			v.statusMsg = "已同步进度到书库"
-			v.Render(false)
-			return
-		}
-		if (Rect{24 + 2*(hw+10), y2, hw, 56}).Contains(ev.X, ev.Y) {
+		if (Rect{24 + hw + 10, y3, hw, 56}).Contains(ev.X, ev.Y) {
 			if v.chIdx+1 < len(v.meta.Chapters) {
 				v.menuOpen = false
 				v.showLoading("加载下一章...")

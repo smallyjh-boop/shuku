@@ -226,7 +226,7 @@ type BookItem struct {
 
 type BooksResp struct {
 	Total int        `json:"total"`
-	Books []BookItem `json:"books"`
+	Books []BookItem `json:"items"`
 }
 
 func (a *API) ListBooks(tab string, limit, offset int) (*BooksResp, error) {
