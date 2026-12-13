@@ -99,9 +99,10 @@ func (a *App) handlePowerMenu(ev TouchEvent) {
 	gap := 18
 	y0 := box.Y + 98
 
-	// 1. Sleep
+	// 1. Sleep (real hardware suspend via powerd)
 	if (Rect{btnX, y0, btnW, btnH}).Contains(ev.X, ev.Y) {
 		a.enterSleep()
+		_ = exec.Command("lipc-set-prop", "com.lab126.powerd", "-i", "powerButton", "1").Run()
 		return
 	}
 	// 2. Reboot

@@ -56,15 +56,13 @@ func SetBrightness(level int) int {
 		level = brightnessMax
 	}
 	// Primary: Kindle powerd LIPC property (0..24 on KPW1)
-	if exec.Command("lipc-set-prop", "com.lab126.powerd", "flIntensity", fmt.Sprintf("%d", level)).Run() == nil {
-		return level
-	}
-	// Fallback: direct sysfs write
-	raw := level * 254 / brightnessMax
-	for _, p := range frontlightSysfs {
-		if _, err := os.Stat(p); err == nil {
-			_ = os.WriteFile(p, []byte(fmt.Sprintf("%d\n", raw)), 0o644)
-			break
+	_ = exec.Command("lipc-set-prop", "com.lab126.powerd", "flIntensity", fmt.Sprintf("%d", level)).Run()
+	// Also write sysfs directly when turning off (level == 0) to ensure LED turns completely dark
+	if level == 0 {
+		for _, p := range frontlightSysfs {
+			if _, err := os.Stat(p); err == nil {
+				_ = os.WriteFile(p, []byte("0\n"), 0o644)
+			}
 		}
 	}
 	return level
