@@ -1,5 +1,5 @@
 #!/bin/sh
-# BusyBox-compatible launcher (no nohup applet on KPW1)
+# BusyBox-compatible launcher for Kindle Paperwhite 1 (5.6.1.1)
 MODE="${1:-kiosk}"
 SHUKU_DIR="/mnt/us/shuku"
 LOG="$SHUKU_DIR/shuku.log"
@@ -22,7 +22,7 @@ if [ -f "$SHUKU_DIR/autostart" ] && [ ! -f "$UPSTART_FILE" ]; then
     cat > "$UPSTART_FILE" << 'EOF'
 start on started framework
 script
-    sleep 10
+    sleep 12
     if [ -f /mnt/us/shuku/autostart ] && [ -f /mnt/us/extensions/shuku/bin/start.sh ]; then
         /bin/sh /mnt/us/extensions/shuku/bin/start.sh kiosk
     fi
@@ -51,10 +51,8 @@ lipc-set-prop com.lab126.cmd wirelessEnable 1 2>/dev/null
 
 if [ "$MODE" = "kiosk" ]; then
     sleep 1
-    echo "Stopping framework..."
-    /etc/init.d/framework stop 2>/dev/null || stop framework 2>/dev/null
-    stop pillow 2>/dev/null
-    stop webreader 2>/dev/null
+    echo "Pausing Kindle UI processes..."
+    killall -STOP cvm awesome pillow webreader Xorg 2>/dev/null
     sleep 1
 fi
 
@@ -69,7 +67,12 @@ if [ "$RC" -ne 0 ]; then
 fi
 
 if [ "$MODE" = "kiosk" ]; then
-    echo "Restoring framework..."
-    start pillow 2>/dev/null
-    /etc/init.d/framework start 2>/dev/null || start framework 2>/dev/null
+    echo "Resuming Kindle UI processes..."
+    eips -c 2>/dev/null
+    eips 2 2 "Returning to Kindle..." 2>/dev/null
+    killall -CONT Xorg awesome pillow webreader cvm 2>/dev/null
+    sleep 1
+    lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home 2>/dev/null
+    sleep 1
+    eips -f "" 2>/dev/null
 fi
