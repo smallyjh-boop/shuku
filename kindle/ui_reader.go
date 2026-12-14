@@ -515,11 +515,26 @@ func (v *TextReaderView) drawMenuOverlay() {
 		c.DrawButton(Rect{24, y2, bw, 56}, "背光 关", 20, v.app.brightness == 0)
 		c.DrawButton(Rect{24 + bw + 10, y2, bw, 56}, "亮度 -", 21, false)
 		c.DrawButton(Rect{24 + 2*(bw+10), y2, bw, 56}, "亮度 +", 21, false)
-		c.DrawButton(Rect{24 + 3*(bw+10), y2, bw, 56}, "全刷", 21, false)
+		c.DrawButton(Rect{24 + 3*(bw+10), y2, bw, 56}, "同步", 21, false)
 
-		c.DrawButton(Rect{24, y3, tw, 54}, "进度 -10%", 20, false)
-		c.DrawButton(Rect{24 + tw + 10, y3, tw, 54}, "同步进度", 20, false)
-		c.DrawButton(Rect{24 + 2*(tw+10), y3, tw, 54}, "进度 +10%", 20, false)
+		// Draggable / tappable progress slider + numeric % jump button
+		track := Rect{24, y3 + 18, c.W - 196, 16}
+		c.FillRect(track, 224)
+		c.StrokeRect(track, 2, 60)
+		pct := v.currentPercent()
+		fillW := int(float64(track.W-4) * pct)
+		if fillW > 0 {
+			c.FillRect(Rect{track.X + 2, track.Y + 2, fillW, track.H - 4}, 25)
+		}
+		knobX := track.X + fillW - 10
+		if knobX < track.X {
+			knobX = track.X
+		}
+		if knobX > track.X+track.W-20 {
+			knobX = track.X + track.W - 20
+		}
+		c.FillRect(Rect{knobX, y3 + 6, 20, 40}, 15)
+		c.DrawButton(Rect{c.W - 158, y3, 134, 54}, fmt.Sprintf("%.1f%% ▸", pct*100), 19, false)
 
 	case 1: // 排版与显示
 		c.DrawButton(Rect{24, y1, bw, 56}, "字号 -", 21, false)
@@ -757,7 +772,30 @@ func (v *TextReaderView) Handle(ev TouchEvent) {
 		return
 	}
 
-	if v.menuOpen && ev.Kind == TouchTap {
+	if v.menuOpen {
+		py := c.H - 312
+		y3 := py + 244
+		// Allow dragging OR tapping on the progress slider in Tab 0
+		if v.menuTab == 0 && (ev.Kind == TouchTap || ev.Kind == TouchSwipeLeft || ev.Kind == TouchSwipeRight) {
+			sliderHit := Rect{16, y3 - 4, c.W - 180, 62}
+			if sliderHit.Contains(ev.X, ev.Y) {
+				trackX := 24
+				trackW := c.W - 196
+				pct := float64(ev.X-trackX) / float64(trackW)
+				if pct < 0 {
+					pct = 0
+				}
+				if pct > 0.995 {
+					pct = 0.995
+				}
+				v.menuOpen = false
+				v.jumpPercent(pct)
+				return
+			}
+		}
+		if ev.Kind != TouchTap {
+			return
+		}
 		if (Rect{16, 12, 124, 50}).Contains(ev.X, ev.Y) {
 			v.syncProgress(false)
 			v.app.openShelf()
@@ -778,7 +816,6 @@ func (v *TextReaderView) Handle(ev TouchEvent) {
 			return
 		}
 
-		py := c.H - 312
 		tw := (c.W - 48 - 20) / 3
 		tabY := py + 42
 		for i := 0; i < 3; i++ {
@@ -791,7 +828,7 @@ func (v *TextReaderView) Handle(ev TouchEvent) {
 		}
 
 		bw := (c.W - 48 - 30) / 4
-		y1, y2, y3 := py+104, py+174, py+244
+		y1, y2 := py+104, py+174
 
 		switch v.menuTab {
 		case 0: // 导航与亮度
@@ -846,24 +883,24 @@ func (v *TextReaderView) Handle(ev TouchEvent) {
 				return
 			}
 			if (Rect{24 + 3*(bw+10), y2, bw, 56}).Contains(ev.X, ev.Y) {
-				v.menuOpen = false
-				v.Render(true)
-				return
-			}
-			if (Rect{24, y3, tw, 54}).Contains(ev.X, ev.Y) {
-				v.menuOpen = false
-				v.jumpPercent(v.currentPercent() - 0.10)
-				return
-			}
-			if (Rect{24 + tw + 10, y3, tw, 54}).Contains(ev.X, ev.Y) {
 				v.syncProgress(false)
 				v.statusMsg = "进度已同步到书库"
 				v.Render(false)
 				return
 			}
-			if (Rect{24 + 2*(tw+10), y3, tw, 54}).Contains(ev.X, ev.Y) {
+			if (Rect{c.W - 158, y3, 134, 54}).Contains(ev.X, ev.Y) {
 				v.menuOpen = false
-				v.jumpPercent(v.currentPercent() + 0.10)
+				jv := &PercentJumpView{
+					app:        v.app,
+					returnView: v,
+					title:      v.book.Title,
+					curPct:     v.currentPercent(),
+					onJump: func(pct float64) {
+						v.jumpPercent(pct)
+					},
+				}
+				v.app.view = jv
+				jv.Render(true)
 				return
 			}
 

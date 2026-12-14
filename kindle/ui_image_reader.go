@@ -167,23 +167,43 @@ func (v *ImageReaderView) Render(full bool) {
 		c.DrawButton(Rect{16, 12, 132, 50}, "< 书架", 22, false)
 		c.DrawTextEllipsis(164, 24, c.W-180, v.book.Title, 24, 0)
 
-		py := c.H - 266
-		c.FillRect(Rect{0, py, c.W, 266}, 245)
+		py := c.H - 332
+		c.FillRect(Rect{0, py, c.W, 332}, 245)
 		c.HLine(0, py, c.W, 2, 20)
 		bw := (c.W - 48 - 30) / 4
-		y1 := py + 22
+		y0 := py + 18
+		// Draggable / tappable progress slider + numeric % jump button
+		track := Rect{24, y0 + 18, c.W - 196, 16}
+		c.FillRect(track, 224)
+		c.StrokeRect(track, 2, 60)
+		pct := float64(v.page+1) / float64(maxInt(1, v.totalPages))
+		fillW := int(float64(track.W-4) * pct)
+		if fillW > 0 {
+			c.FillRect(Rect{track.X + 2, track.Y + 2, fillW, track.H - 4}, 25)
+		}
+		knobX := track.X + fillW - 10
+		if knobX < track.X {
+			knobX = track.X
+		}
+		if knobX > track.X+track.W-20 {
+			knobX = track.X + track.W - 20
+		}
+		c.FillRect(Rect{knobX, y0 + 6, 20, 40}, 15)
+		c.DrawButton(Rect{c.W - 158, y0, 134, 54}, fmt.Sprintf("%.1f%% ▸", pct*100), 19, false)
+
+		y1 := py + 86
 		c.DrawButton(Rect{24, y1, bw, 56}, "-10 页", 21, false)
 		c.DrawButton(Rect{24 + bw + 10, y1, bw, 56}, "+10 页", 21, false)
 		c.DrawButton(Rect{24 + 2*(bw+10), y1, bw, 56}, "全刷", 21, false)
 		c.DrawButton(Rect{24 + 3*(bw+10), y1, bw, 56}, "同步", 21, false)
 
-		y2 := py + 94
+		y2 := py + 158
 		c.DrawButton(Rect{24, y2, bw, 56}, "背光 关", 20, v.app.brightness == 0)
 		c.DrawButton(Rect{24 + bw + 10, y2, bw, 56}, "亮度 -", 21, false)
 		c.DrawTextCenter(Rect{24 + 2*(bw+10), y2, bw, 56}, fmt.Sprintf("背光 %d/24", v.app.brightness), 19, 40)
 		c.DrawButton(Rect{24 + 3*(bw+10), y2, bw, 56}, "亮度 +", 21, false)
 
-		y3 := py + 166
+		y3 := py + 230
 		dirLbl := "国漫(左→右)"
 		if v.app.cfg.MangaRTL {
 			dirLbl = "日漫(右→左)"
@@ -216,15 +236,48 @@ func (v *ImageReaderView) gotoPage(p int, full bool) {
 
 func (v *ImageReaderView) Handle(ev TouchEvent) {
 	c := v.app.canvas
-	if v.menuOpen && ev.Kind == TouchTap {
+	if v.menuOpen {
+		py := c.H - 332
+		y0 := py + 18
+		if ev.Kind == TouchTap || ev.Kind == TouchSwipeLeft || ev.Kind == TouchSwipeRight {
+			if (Rect{16, y0 - 4, c.W - 180, 62}).Contains(ev.X, ev.Y) {
+				pct := float64(ev.X-24) / float64(c.W-196)
+				if pct < 0 {
+					pct = 0
+				}
+				if pct > 1 {
+					pct = 1
+				}
+				v.menuOpen = false
+				v.gotoPage(int(pct*float64(v.totalPages-1)), true)
+				return
+			}
+		}
+		if ev.Kind != TouchTap {
+			return
+		}
 		if (Rect{16, 12, 132, 50}).Contains(ev.X, ev.Y) {
 			v.syncProgress(false)
 			v.app.openShelf()
 			return
 		}
-		py := c.H - 266
+		if (Rect{c.W - 158, y0, 134, 54}).Contains(ev.X, ev.Y) {
+			v.menuOpen = false
+			jv := &PercentJumpView{
+				app:        v.app,
+				returnView: v,
+				title:      v.book.Title,
+				curPct:     float64(v.page+1) / float64(maxInt(1, v.totalPages)),
+				onJump: func(pct float64) {
+					v.gotoPage(int(pct*float64(v.totalPages-1)), true)
+				},
+			}
+			v.app.view = jv
+			jv.Render(true)
+			return
+		}
 		bw := (c.W - 48 - 30) / 4
-		y1 := py + 22
+		y1 := py + 86
 		if (Rect{24, y1, bw, 56}).Contains(ev.X, ev.Y) {
 			v.menuOpen = false
 			v.gotoPage(v.page-10, true)
@@ -246,7 +299,7 @@ func (v *ImageReaderView) Handle(ev TouchEvent) {
 			v.Render(false)
 			return
 		}
-		y2 := py + 94
+		y2 := py + 158
 		if (Rect{24, y2, bw, 56}).Contains(ev.X, ev.Y) {
 			v.app.adjustBrightness(-v.app.brightness)
 			v.Render(false)
@@ -262,7 +315,7 @@ func (v *ImageReaderView) Handle(ev TouchEvent) {
 			v.Render(false)
 			return
 		}
-		y3 := py + 166
+		y3 := py + 230
 		tw := (c.W - 48 - 20) / 3
 		if (Rect{24, y3, tw, 56}).Contains(ev.X, ev.Y) {
 			v.app.cfg.MangaRTL = !v.app.cfg.MangaRTL
