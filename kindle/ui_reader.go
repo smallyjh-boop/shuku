@@ -215,17 +215,33 @@ func (v *TextReaderView) Render(full bool) {
 		}
 	}
 
-	// Footer status bar (chapter title + page/percent + current clock)
+	// Footer status bar: chapter title on left; page + % + date/time + battery icon & % on right
 	footY := c.H - 42
 	c.HLine(padX, footY-8, c.W-padX*2, 1, 210)
+	now := time.Now()
+	battPct, battChg := GetBattery()
+	battStr := fmt.Sprintf("%d%%", battPct)
+	if battChg {
+		battStr = fmt.Sprintf("+%d%%", battPct)
+	}
+	battW := c.Measure(battStr, 17)
+	c.DrawText(c.W-padX-battW, footY, battStr, 17, 70)
+	iconX := c.W - padX - battW - 34
+	c.DrawBatteryIcon(iconX, footY+3, battPct, battChg)
+
+	rightInfo := fmt.Sprintf("%d/%d · %.1f%% · %s", v.pageIdx+1, len(v.pages), v.currentPercent()*100, formatShortDateTime(now))
+	rw := c.Measure(rightInfo, 17)
+	infoX := iconX - rw - 12
+	c.DrawText(infoX, footY, rightInfo, 17, 80)
+
 	title := v.book.Title
 	if v.ch != nil && v.ch.Title != "" {
 		title = v.ch.Title
 	}
-	c.DrawTextEllipsis(padX, footY, c.W-310, title, 18, 95)
-	rightInfo := fmt.Sprintf("%d/%d · %.1f%% · %s", v.pageIdx+1, len(v.pages), v.currentPercent()*100, time.Now().Format("15:04"))
-	rw := c.Measure(rightInfo, 18)
-	c.DrawText(c.W-padX-rw, footY, rightInfo, 18, 80)
+	titleMaxW := infoX - padX - 16
+	if titleMaxW > 60 {
+		c.DrawTextEllipsis(padX, footY, titleMaxW, title, 17, 95)
+	}
 
 	if v.menuOpen {
 		v.drawMenuOverlay()

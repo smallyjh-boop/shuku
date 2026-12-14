@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 const shelfPerPage = 7
@@ -80,29 +81,46 @@ func (v *ShelfView) Render(full bool) {
 	c := v.app.canvas
 	c.Clear(255)
 
-	// Clean Header (No "配对" or "退出" clutter!)
-	c.FillRect(Rect{0, 0, c.W, 74}, 246)
-	c.HLine(0, 74, c.W, 2, 35)
-	c.DrawText(24, 14, "书库", 32, 0)
-	sub := fmt.Sprintf("共 %d 本", v.total)
-	if strings.Contains(v.app.api.ActiveURL(), "192.168.") {
-		sub += " · 局域网"
-	} else if v.app.api.ActiveURL() != "" {
-		sub += " · 远程"
+	// Top System Status Bar (32px): Full Date + Clock + Network + Battery Icon & %
+	now := time.Now()
+	battPct, battChg := GetBattery()
+	c.FillRect(Rect{0, 0, c.W, 32}, 252)
+	c.HLine(0, 32, c.W, 1, 210)
+	dateTimeStr := formatFullDate(now) + "  " + now.Format("15:04")
+	c.DrawText(22, 6, dateTimeStr, 17, 50)
+
+	battStr := fmt.Sprintf("%d%%", battPct)
+	if battChg {
+		battStr = fmt.Sprintf("充电 %d%%", battPct)
 	}
-	c.DrawText(98, 28, sub, 18, 95)
+	netStr := "远程"
+	if strings.Contains(v.app.api.ActiveURL(), "192.168.") || strings.Contains(v.app.api.ActiveURL(), "10.") {
+		netStr = "局域网"
+	}
+	battW := c.Measure(battStr, 17)
+	c.DrawText(c.W-22-battW, 6, battStr, 17, 40)
+	iconX := c.W - 22 - battW - 36
+	c.DrawBatteryIcon(iconX, 9, battPct, battChg)
+	netW := c.Measure(netStr+" · ", 16)
+	c.DrawText(iconX-netW-4, 7, netStr+" · ", 16, 100)
+
+	// Clean Header (y=33..103)
+	c.FillRect(Rect{0, 33, c.W, 70}, 246)
+	c.HLine(0, 103, c.W, 2, 35)
+	c.DrawText(24, 46, "书库", 32, 0)
+	c.DrawText(98, 60, fmt.Sprintf("共 %d 本", v.total), 18, 95)
 
 	// 3 clean top-right actions: 搜索 | 背光 | 设置
-	c.DrawButton(Rect{c.W - 332, 14, 96, 46}, "搜索", 21, v.query != "")
-	c.DrawButton(Rect{c.W - 226, 14, 106, 46}, fmt.Sprintf("背光%d", v.app.brightness), 20, v.brightPopup)
-	c.DrawButton(Rect{c.W - 110, 14, 88, 46}, "设置", 21, false)
+	c.DrawButton(Rect{c.W - 332, 45, 96, 46}, "搜索", 21, v.query != "")
+	c.DrawButton(Rect{c.W - 226, 45, 106, 46}, fmt.Sprintf("背光%d", v.app.brightness), 20, v.brightPopup)
+	c.DrawButton(Rect{c.W - 110, 45, 88, 46}, "设置", 21, false)
 
-	// Tabs or Active Search Banner
+	// Tabs or Active Search Banner (y=114..160)
 	if v.query != "" {
-		c.FillRect(Rect{20, 86, c.W - 40, 48}, 240)
-		c.StrokeRect(Rect{20, 86, c.W - 40, 48}, 1, 120)
-		c.DrawText(36, 98, "搜索: "+v.query, 22, 10)
-		c.DrawButton(Rect{c.W - 150, 92, 122, 36}, "清除搜索", 18, false)
+		c.FillRect(Rect{20, 114, c.W - 40, 46}, 240)
+		c.StrokeRect(Rect{20, 114, c.W - 40, 46}, 1, 120)
+		c.DrawText(36, 125, "搜索: "+v.query, 22, 10)
+		c.DrawButton(Rect{c.W - 150, 119, 122, 36}, "清除搜索", 18, false)
 	} else {
 		tabs := []struct {
 			id, label string
@@ -115,19 +133,19 @@ func (v *ShelfView) Render(full bool) {
 		}
 		tabW := (c.W - 40 - 32) / 5
 		for i, t := range tabs {
-			r := Rect{20 + i*(tabW+8), 86, tabW, 46}
+			r := Rect{20 + i*(tabW+8), 114, tabW, 46}
 			c.DrawButton(r, t.label, 21, v.tab == t.id)
 		}
 	}
 
-	// Sub-bar: Sort & Refresh
-	c.DrawText(24, 145, "排序: "+sortModes[v.sortIdx].label+" ▾", 18, 70)
-	c.DrawText(c.W-108, 145, "刷新列表", 18, 70)
-	c.HLine(0, 174, c.W, 1, 180)
+	// Sub-bar: Sort & Refresh (y=168..198)
+	c.DrawText(24, 171, "排序: "+sortModes[v.sortIdx].label+" ▾", 18, 70)
+	c.DrawText(c.W-108, 171, "刷新列表", 18, 70)
+	c.HLine(0, 199, c.W, 1, 180)
 
-	// Book cards (7 rows × 108px)
-	listTop := 180
-	rowH := 108
+	// Book cards (7 rows × 104px = 728px, fits 204..932 cleanly above footer)
+	listTop := 204
+	rowH := 104
 	if v.status != "" {
 		c.DrawTextCenter(Rect{0, 400, c.W, 60}, v.status, 24, 60)
 	} else if len(v.books) == 0 {
@@ -196,7 +214,7 @@ func (v *ShelfView) Render(full bool) {
 
 	// Quick Brightness Popup Overlay (if open)
 	if v.brightPopup {
-		pop := Rect{140, 82, c.W - 164, 92}
+		pop := Rect{140, 108, c.W - 164, 92}
 		c.FillRect(pop, 250)
 		c.StrokeRect(pop, 2, 20)
 		bw := (pop.W - 40 - 24) / 4
@@ -229,7 +247,7 @@ func (v *ShelfView) Handle(ev TouchEvent) {
 	}
 
 	if v.brightPopup && ev.Kind == TouchTap {
-		pop := Rect{140, 82, c.W - 164, 92}
+		pop := Rect{140, 108, c.W - 164, 92}
 		bw := (pop.W - 40 - 24) / 4
 		by := pop.Y + 18
 		if (Rect{pop.X + 16, by, bw, 56}).Contains(ev.X, ev.Y) {
@@ -270,25 +288,25 @@ func (v *ShelfView) Handle(ev TouchEvent) {
 		return
 	case TouchTap:
 		// Header: 搜索 | 背光 | 设置
-		if (Rect{c.W - 332, 14, 96, 46}).Contains(ev.X, ev.Y) {
+		if (Rect{c.W - 332, 45, 96, 46}).Contains(ev.X, ev.Y) {
 			sv := &SearchView{app: v.app, query: v.query, shelf: v}
 			v.app.view = sv
 			sv.Render(true)
 			return
 		}
-		if (Rect{c.W - 226, 14, 106, 46}).Contains(ev.X, ev.Y) {
+		if (Rect{c.W - 226, 45, 106, 46}).Contains(ev.X, ev.Y) {
 			v.brightPopup = !v.brightPopup
 			v.Render(false)
 			return
 		}
-		if (Rect{c.W - 110, 14, 88, 46}).Contains(ev.X, ev.Y) {
+		if (Rect{c.W - 110, 45, 88, 46}).Contains(ev.X, ev.Y) {
 			v.app.openSettings()
 			return
 		}
 
 		// Search clear or Tabs
 		if v.query != "" {
-			if (Rect{c.W - 150, 86, 130, 48}).Contains(ev.X, ev.Y) {
+			if (Rect{c.W - 150, 114, 130, 46}).Contains(ev.X, ev.Y) {
 				v.query = ""
 				v.page = 0
 				v.Load()
@@ -298,7 +316,7 @@ func (v *ShelfView) Handle(ev TouchEvent) {
 			tabs := []string{"reading", "all", "book", "comic", "want"}
 			tabW := (c.W - 40 - 32) / 5
 			for i, id := range tabs {
-				if (Rect{20 + i*(tabW+8), 86, tabW, 46}).Contains(ev.X, ev.Y) {
+				if (Rect{20 + i*(tabW+8), 114, tabW, 46}).Contains(ev.X, ev.Y) {
 					if v.tab != id {
 						v.tab = id
 						v.page = 0
@@ -310,13 +328,14 @@ func (v *ShelfView) Handle(ev TouchEvent) {
 		}
 
 		// Sub-bar: Sort & Refresh
-		if (Rect{16, 136, 220, 38}).Contains(ev.X, ev.Y) {
+		if (Rect{16, 164, 220, 38}).Contains(ev.X, ev.Y) {
 			v.sortIdx = (v.sortIdx + 1) % len(sortModes)
 			v.page = 0
 			v.Load()
 			return
 		}
-		if (Rect{c.W - 130, 136, 120, 38}).Contains(ev.X, ev.Y) {
+		if (Rect{c.W - 130, 164, 120, 38}).Contains(ev.X, ev.Y) {
+			RefreshBatteryNow()
 			v.app.api.Probe()
 			v.Load()
 			return
@@ -340,8 +359,8 @@ func (v *ShelfView) Handle(ev TouchEvent) {
 		}
 
 		// Book cards
-		listTop := 180
-		rowH := 108
+		listTop := 204
+		rowH := 104
 		for i, b := range v.books {
 			if (Rect{0, listTop + i*rowH, c.W, rowH}).Contains(ev.X, ev.Y) {
 				v.app.openBook(b)

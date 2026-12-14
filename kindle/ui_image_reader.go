@@ -138,11 +138,28 @@ func (v *ImageReaderView) Render(full bool) {
 		go func() { _, _ = v.fetchPage(np) }()
 	}
 
-	// Minimal footer
+	// Footer: book title on left; page + date/time + battery icon & % on right
 	footY := c.H - 34
-	c.DrawTextEllipsis(24, footY, c.W-200, v.book.Title, 16, 90)
-	info := fmt.Sprintf("%d / %d", v.page+1, v.totalPages)
-	c.DrawText(c.W-24-c.Measure(info, 16), footY, info, 16, 70)
+	now := time.Now()
+	battPct, battChg := GetBattery()
+	battStr := fmt.Sprintf("%d%%", battPct)
+	if battChg {
+		battStr = fmt.Sprintf("+%d%%", battPct)
+	}
+	battW := c.Measure(battStr, 16)
+	c.DrawText(c.W-24-battW, footY, battStr, 16, 65)
+	iconX := c.W - 24 - battW - 34
+	c.DrawBatteryIcon(iconX, footY+2, battPct, battChg)
+
+	info := fmt.Sprintf("%d/%d · %s", v.page+1, v.totalPages, formatShortDateTime(now))
+	iw := c.Measure(info, 16)
+	infoX := iconX - iw - 12
+	c.DrawText(infoX, footY, info, 16, 70)
+
+	titleMaxW := infoX - 24 - 16
+	if titleMaxW > 60 {
+		c.DrawTextEllipsis(24, footY, titleMaxW, v.book.Title, 16, 90)
+	}
 
 	if v.menuOpen {
 		c.FillRect(Rect{0, 0, c.W, 74}, 245)

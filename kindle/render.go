@@ -9,6 +9,7 @@ import (
 	_ "image/png"
 	"os"
 	"strings"
+	"time"
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/font"
@@ -195,6 +196,42 @@ func (c *Canvas) DrawButton(r Rect, label string, size int, active bool) {
 		c.FillRect(r, 248)
 		c.StrokeRect(r, 2, 40)
 		c.DrawTextCenter(r, label, size, 15)
+	}
+}
+
+var cnWeekdays = []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+
+func formatFullDate(t time.Time) string {
+	return fmt.Sprintf("%d年%02d月%02d日 %s", t.Year(), int(t.Month()), t.Day(), cnWeekdays[int(t.Weekday())])
+}
+
+func formatShortDateTime(t time.Time) string {
+	return fmt.Sprintf("%02d/%02d %02d:%02d", int(t.Month()), t.Day(), t.Hour(), t.Minute())
+}
+
+// DrawBatteryIcon draws a crisp e-ink battery icon (width ~30px, height 14px) at (x, y).
+func (c *Canvas) DrawBatteryIcon(x, y, pct int, charging bool) {
+	body := Rect{x, y, 26, 14}
+	c.FillRect(body, 255)
+	c.StrokeRect(body, 2, 30)
+	// Battery positive terminal nub
+	c.FillRect(Rect{x + 26, y + 4, 3, 6}, 30)
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	fillW := (20 * pct) / 100
+	if pct > 0 && fillW < 2 {
+		fillW = 2
+	}
+	if fillW > 0 {
+		shade := uint8(35)
+		if charging {
+			shade = 90
+		}
+		c.FillRect(Rect{x + 3, y + 3, fillW, 8}, shade)
 	}
 }
 

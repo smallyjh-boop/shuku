@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os/exec"
 	"time"
 )
@@ -37,7 +38,14 @@ func (a *App) enterSleep() {
 		sub = "正在阅读《" + iv.book.Title + "》"
 	}
 	c.DrawTextCenter(Rect{60, c.H/2 - 10, c.W - 120, 46}, sub, 24, 70)
-	c.DrawTextCenter(Rect{0, c.H/2 + 52, c.W, 40}, time.Now().Format("2006-01-02  15:04"), 22, 110)
+	importNow := time.Now()
+	battPct, battChg := RefreshBatteryNow()
+	battLabel := fmt.Sprintf("电量 %d%%", battPct)
+	if battChg {
+		battLabel = fmt.Sprintf("充电中 %d%%", battPct)
+	}
+	c.DrawTextCenter(Rect{0, c.H/2 + 46, c.W, 74}, importNow.Format("15:04"), 56, 15)
+	c.DrawTextCenter(Rect{0, c.H/2 + 122, c.W, 38}, formatFullDate(importNow)+"  ·  "+battLabel, 21, 90)
 	c.DrawTextCenter(Rect{0, c.H - 130, c.W, 40}, "短按电源键或左右滑动唤醒", 20, 110)
 	a.screen.Blit(c.Img, true)
 }
