@@ -108,6 +108,22 @@ func (c *Canvas) Clear(gray uint8) {
 	}
 }
 
+func (c *Canvas) Invert() {
+	for i, v := range c.Img.Pix {
+		c.Img.Pix[i] = 255 - v
+	}
+}
+
+func (c *Canvas) ReloadFont(fontPath string) error {
+	ttf, err := loadTTF(fontPath)
+	if err != nil {
+		return err
+	}
+	c.ttf = ttf
+	c.fonts = map[int]font.Face{}
+	return nil
+}
+
 func (c *Canvas) FillRect(r Rect, gray uint8) {
 	x0, y0 := r.X, r.Y
 	x1, y1 := r.X+r.W, r.Y+r.H

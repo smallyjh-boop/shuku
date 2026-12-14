@@ -30,7 +30,40 @@ type App struct {
 	savedBright int
 	sleeping    bool
 	powerMenu   bool
+	t2sMap      map[rune]rune
 	quit        bool
+}
+
+func (a *App) ensureT2S() map[rune]rune {
+	if a.t2sMap != nil {
+		return a.t2sMap
+	}
+	if m, err := a.api.GetT2S(); err == nil {
+		a.t2sMap = m
+		return m
+	}
+	return nil
+}
+
+func (a *App) cycleFont() string {
+	fonts := ListAvailableFonts()
+	if len(fonts) <= 1 {
+		return "系统默认"
+	}
+	cur := 0
+	for i, f := range fonts {
+		if f.Path == a.cfg.FontPath {
+			cur = i
+			break
+		}
+	}
+	next := fonts[(cur+1)%len(fonts)]
+	if err := a.canvas.ReloadFont(next.Path); err == nil {
+		a.cfg.FontPath = next.Path
+		_ = saveConfig(a.cfgPath, a.cfg)
+		return next.Name
+	}
+	return "切换失败"
 }
 
 func (a *App) adjustBrightness(delta int) {

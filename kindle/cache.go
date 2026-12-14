@@ -72,6 +72,47 @@ func (c *DiskCache) CoverKey(bookID int64) string {
 	return filepath.Join("covers", fmt.Sprintf("c_%d.jpg", bookID))
 }
 
+func (c *DiskCache) BookMetaKey(bookID int64) string {
+	return filepath.Join(fmt.Sprintf("book_%d", bookID), "meta.json")
+}
+
+func (c *DiskCache) SaveOfflineBook(b BookItem) {
+	c.PutJSON(c.BookMetaKey(b.ID), b)
+}
+
+func (c *DiskCache) ListOfflineBooks() []BookItem {
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		return nil
+	}
+	var out []BookItem
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		p := filepath.Join(c.dir, e.Name(), "meta.json")
+		if b, err := os.ReadFile(p); err == nil {
+			var item BookItem
+			if json.Unmarshal(b, &item) == nil && item.ID > 0 {
+				out = append(out, item)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
+	return out
+}
+
+func (c *DiskCache) SizeBytes() int64 {
+	var total int64
+	_ = filepath.Walk(c.dir, func(p string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
 func (c *DiskCache) ClearAll() {
 	entries, _ := os.ReadDir(c.dir)
 	for _, e := range entries {

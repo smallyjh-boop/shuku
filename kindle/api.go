@@ -230,14 +230,16 @@ type BooksResp struct {
 	Books []BookItem `json:"items"`
 }
 
-func (a *API) ListBooks(tab, sortBy, query string, limit, offset int) (*BooksResp, error) {
+func (a *API) ListBooks(tab, sortBy, query, series string, limit, offset int) (*BooksResp, error) {
 	q := url.Values{}
 	q.Set("limit", fmt.Sprintf("%d", limit))
 	q.Set("offset", fmt.Sprintf("%d", offset))
 	if sortBy != "" && sortBy != "recent" {
 		q.Set("sort", sortBy)
 	}
-	if strings.TrimSpace(query) != "" {
+	if series != "" {
+		q.Set("series", series)
+	} else if strings.TrimSpace(query) != "" {
 		q.Set("q", strings.TrimSpace(query))
 	} else {
 		switch tab {
@@ -249,6 +251,8 @@ func (a *API) ListBooks(tab, sortBy, query string, limit, offset int) (*BooksRes
 			q.Set("kind", "comic")
 		case "want":
 			q.Set("want", "1")
+		case "done":
+			q.Set("state", "done")
 		}
 	}
 	var resp BooksResp
@@ -410,4 +414,191 @@ func (a *API) GetPDFInfo(fileID int64) (*PDFInfoResp, error) {
 
 func (a *API) GetPDFPageImage(fileID int64, page1Based, width int) ([]byte, error) {
 	return a.GetBytes(fmt.Sprintf("/api/files/%d/pdf/page/%d?w=%d&g=1", fileID, page1Based, width))
+}
+
+// --- Series ---
+
+type SeriesItem struct {
+	Name    string `json:"name"`
+	Count   int    `json:"count"`
+	Kind    string `json:"kind"`
+	CoverID int64  `json:"cover_id"`
+	Cover   string `json:"cover"`
+	Done    int    `json:"done"`
+	Author  string `json:"author"`
+}
+
+func (a *API) ListSeries() ([]SeriesItem, error) {
+	var resp []SeriesItem
+	if err := a.doJSON("GET", "/api/series", nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+type NextInSeriesResp struct {
+	Next *BookItem `json:"next"`
+}
+
+func (a *API) GetNextInSeries(bookID int64) (*BookItem, error) {
+	var resp NextInSeriesResp
+	if err := a.doJSON("GET", fmt.Sprintf("/api/books/%d/next", bookID), nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Next, nil
+}
+
+func (a *API) MarkReadState(bookID int64, state string) error {
+	return a.doJSON("PATCH", fmt.Sprintf("/api/books/%d/me", bookID), map[string]interface{}{
+		"read_state": state,
+	}, nil)
+}
+
+// --- Bookmarks ---
+
+type BookmarkItem struct {
+	ID        int64  `json:"id"`
+	BookID    int64  `json:"book_id"`
+	Kind      string `json:"kind"`
+	Location  string `json:"location"`
+	Label     string `json:"label"`
+	Text      string `json:"text"`
+	Note      string `json:"note"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+func (a *API) ListBookmarks(bookID int64) ([]BookmarkItem, error) {
+	var resp []BookmarkItem
+	if err := a.doJSON("GET", fmt.Sprintf("/api/books/%d/bookmarks", bookID), nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+func (a *API) AddBookmark(bookID int64, location, label, text string) (*BookmarkItem, error) {
+	var resp BookmarkItem
+	err := a.doJSON("POST", fmt.Sprintf("/api/books/%d/bookmarks", bookID), map[string]string{
+		"kind":     "bookmark",
+		"location": location,
+		"label":    label,
+		"text":     text,
+	}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (a *API) DeleteBookmark(bid int64) error {
+	return a.doJSON("DELETE", fmt.Sprintf("/api/bookmarks/%d", bid), nil, nil)
+}
+
+// --- Translate ---
+
+type TranslateResp struct {
+	Translations []string `json:"translations"`
+	Engine       string   `json:"engine"`
+	To           string   `json:"to"`
+}
+
+func (a *API) Translate(texts []string, to string) (*TranslateResp, error) {
+	var resp TranslateResp
+	err := a.doJSON("POST", "/api/translate", map[string]interface{}{
+		"texts": texts,
+		"to":    to,
+	}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// --- Dictionary & AI Explain & T2S ---
+
+type DictWord struct {
+	Word   string   `json:"word"`
+	Ph     string   `json:"ph"`
+	Pinyin []string `json:"pinyin"`
+	Tr     []string `json:"tr"`
+	Def    []string `json:"def"`
+	Defs   []struct {
+		Pos  string `json:"pos"`
+		Text string `json:"text"`
+	} `json:"defs"`
+}
+
+type DictResp struct {
+	Query     string     `json:"q"`
+	Lang      string     `json:"lang"`
+	AI        bool       `json:"ai"`
+	Installed bool       `json:"installed"`
+	Source    string     `json:"source"`
+	Words     []DictWord `json:"words"`
+}
+
+func (a *API) LookupDict(q string) (*DictResp, error) {
+	var resp DictResp
+	if err := a.doJSON("GET", "/api/dict?q="+url.QueryEscape(q), nil, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+type DictExplainResp struct {
+	OK     bool   `json:"ok"`
+	Answer string `json:"answer"`
+	Reason string `json:"reason"`
+}
+
+func (a *API) ExplainDict(text, contextText, title, author string) (*DictExplainResp, error) {
+	var resp DictExplainResp
+	err := a.doJSON("POST", "/api/dict/explain", map[string]string{
+		"text":    text,
+		"context": contextText,
+		"title":   title,
+		"author":  author,
+	}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+type T2SResp struct {
+	T string `json:"t"`
+	S string `json:"s"`
+}
+
+func (a *API) GetT2S() (map[rune]rune, error) {
+	var resp T2SResp
+	if err := a.doJSON("GET", "/api/dict/t2s", nil, &resp); err != nil {
+		return nil, err
+	}
+	tr, sr := []rune(resp.T), []rune(resp.S)
+	m := make(map[rune]rune, len(tr))
+	for i := 0; i < len(tr) && i < len(sr); i++ {
+		m[tr[i]] = sr[i]
+	}
+	return m, nil
+}
+
+// --- Reading Stats ---
+
+type StatsResp struct {
+	Today        int `json:"today"`
+	Week         int `json:"week"`
+	Month        int `json:"month"`
+	Year         int `json:"year"`
+	Total        int `json:"total"`
+	BooksRead    int `json:"books_read"`
+	FinishedYear int `json:"finished_year"`
+	Streak       int `json:"streak"`
+}
+
+func (a *API) GetStats() (*StatsResp, error) {
+	var resp StatsResp
+	if err := a.doJSON("GET", "/api/stats", nil, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
 }

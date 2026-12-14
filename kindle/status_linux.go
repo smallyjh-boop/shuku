@@ -4,10 +4,13 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -52,4 +55,65 @@ func RefreshBatteryNow() (int, bool) {
 	battFetched = time.Time{}
 	battMu.Unlock()
 	return GetBattery()
+}
+
+func GetWifiEnabled() bool {
+	if out, err := exec.Command("lipc-get-prop", "com.lab126.cmd", "wirelessEnable").Output(); err == nil {
+		return strings.TrimSpace(string(out)) == "1"
+	}
+	return true
+}
+
+func SetWifiEnabled(on bool) {
+	v := "0"
+	if on {
+		v = "1"
+	}
+	_ = exec.Command("lipc-set-prop", "com.lab126.cmd", "wirelessEnable", v).Run()
+}
+
+func GetFreeStorageMB(path string) int64 {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return -1
+	}
+	return int64(st.Bavail) * int64(st.Bsize) / (1024 * 1024)
+}
+
+type FontChoice struct {
+	Name string
+	Path string
+}
+
+func ListAvailableFonts() []FontChoice {
+	out := []FontChoice{{Name: "系统默认", Path: ""}}
+	dirs := []string{"/mnt/us/fonts", "/mnt/us/shuku", "/usr/java/lib/fonts"}
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(e.Name()))
+			if ext != ".ttf" && ext != ".otf" && ext != ".ttc" {
+				continue
+			}
+			full := filepath.Join(dir, e.Name())
+			if seen[full] {
+				continue
+			}
+			seen[full] = true
+			name := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
+			// Skip non-CJK tiny symbol fonts in /usr/java/lib/fonts
+			if dir == "/usr/java/lib/fonts" && !strings.Contains(name, "Song") && !strings.Contains(name, "Hei") && !strings.Contains(name, "Code2000") {
+				continue
+			}
+			out = append(out, FontChoice{Name: name, Path: full})
+		}
+	}
+	return out
 }

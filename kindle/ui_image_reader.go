@@ -167,22 +167,36 @@ func (v *ImageReaderView) Render(full bool) {
 		c.DrawButton(Rect{16, 12, 132, 50}, "< 书架", 22, false)
 		c.DrawTextEllipsis(164, 24, c.W-180, v.book.Title, 24, 0)
 
-		py := c.H - 196
-		c.FillRect(Rect{0, py, c.W, 196}, 245)
+		py := c.H - 266
+		c.FillRect(Rect{0, py, c.W, 266}, 245)
 		c.HLine(0, py, c.W, 2, 20)
 		bw := (c.W - 48 - 30) / 4
-		y1 := py + 24
-		c.DrawButton(Rect{24, y1, bw, 58}, "-10 页", 22, false)
-		c.DrawButton(Rect{24 + bw + 10, y1, bw, 58}, "+10 页", 22, false)
-		c.DrawButton(Rect{24 + 2*(bw+10), y1, bw, 58}, "全刷", 22, false)
-		c.DrawButton(Rect{24 + 3*(bw+10), y1, bw, 58}, "同步", 22, false)
-		y2 := py + 104
-		c.DrawButton(Rect{24, y2, bw, 58}, "背光 关", 20, v.app.brightness == 0)
-		c.DrawButton(Rect{24 + bw + 10, y2, bw, 58}, "亮度 -", 22, false)
-		c.DrawTextCenter(Rect{24 + 2*(bw+10), y2, bw, 58}, fmt.Sprintf("背光 %d/24", v.app.brightness), 20, 40)
-		c.DrawButton(Rect{24 + 3*(bw+10), y2, bw, 58}, "亮度 +", 22, false)
+		y1 := py + 22
+		c.DrawButton(Rect{24, y1, bw, 56}, "-10 页", 21, false)
+		c.DrawButton(Rect{24 + bw + 10, y1, bw, 56}, "+10 页", 21, false)
+		c.DrawButton(Rect{24 + 2*(bw+10), y1, bw, 56}, "全刷", 21, false)
+		c.DrawButton(Rect{24 + 3*(bw+10), y1, bw, 56}, "同步", 21, false)
+
+		y2 := py + 94
+		c.DrawButton(Rect{24, y2, bw, 56}, "背光 关", 20, v.app.brightness == 0)
+		c.DrawButton(Rect{24 + bw + 10, y2, bw, 56}, "亮度 -", 21, false)
+		c.DrawTextCenter(Rect{24 + 2*(bw+10), y2, bw, 56}, fmt.Sprintf("背光 %d/24", v.app.brightness), 19, 40)
+		c.DrawButton(Rect{24 + 3*(bw+10), y2, bw, 56}, "亮度 +", 21, false)
+
+		y3 := py + 166
+		dirLbl := "国漫(左→右)"
+		if v.app.cfg.MangaRTL {
+			dirLbl = "日漫(右→左)"
+		}
+		tw := (c.W - 48 - 20) / 3
+		c.DrawButton(Rect{24, y3, tw, 56}, dirLbl, 19, v.app.cfg.MangaRTL)
+		c.DrawButton(Rect{24 + tw + 10, y3, tw, 56}, "夜间反色", 20, v.app.cfg.NightMode)
+		c.DrawButton(Rect{24 + 2*(tw+10), y3, tw, 56}, "电源选项", 20, false)
 	}
 
+	if v.app.cfg.NightMode {
+		c.Invert()
+	}
 	v.app.screen.Blit(c.Img, full)
 }
 
@@ -208,44 +222,63 @@ func (v *ImageReaderView) Handle(ev TouchEvent) {
 			v.app.openShelf()
 			return
 		}
-		py := c.H - 196
+		py := c.H - 266
 		bw := (c.W - 48 - 30) / 4
-		y1 := py + 24
-		if (Rect{24, y1, bw, 58}).Contains(ev.X, ev.Y) {
+		y1 := py + 22
+		if (Rect{24, y1, bw, 56}).Contains(ev.X, ev.Y) {
 			v.menuOpen = false
 			v.gotoPage(v.page-10, true)
 			return
 		}
-		if (Rect{24 + bw + 10, y1, bw, 58}).Contains(ev.X, ev.Y) {
+		if (Rect{24 + bw + 10, y1, bw, 56}).Contains(ev.X, ev.Y) {
 			v.menuOpen = false
 			v.gotoPage(v.page+10, true)
 			return
 		}
-		if (Rect{24 + 2*(bw+10), y1, bw, 58}).Contains(ev.X, ev.Y) {
+		if (Rect{24 + 2*(bw+10), y1, bw, 56}).Contains(ev.X, ev.Y) {
 			v.menuOpen = false
 			v.Render(true)
 			return
 		}
-		if (Rect{24 + 3*(bw+10), y1, bw, 58}).Contains(ev.X, ev.Y) {
+		if (Rect{24 + 3*(bw+10), y1, bw, 56}).Contains(ev.X, ev.Y) {
 			v.syncProgress(false)
 			v.menuOpen = false
 			v.Render(false)
 			return
 		}
-		y2 := py + 104
-		if (Rect{24, y2, bw, 58}).Contains(ev.X, ev.Y) {
+		y2 := py + 94
+		if (Rect{24, y2, bw, 56}).Contains(ev.X, ev.Y) {
 			v.app.adjustBrightness(-v.app.brightness)
 			v.Render(false)
 			return
 		}
-		if (Rect{24 + bw + 10, y2, bw, 58}).Contains(ev.X, ev.Y) {
+		if (Rect{24 + bw + 10, y2, bw, 56}).Contains(ev.X, ev.Y) {
 			v.app.adjustBrightness(-2)
 			v.Render(false)
 			return
 		}
-		if (Rect{24 + 3*(bw+10), y2, bw, 58}).Contains(ev.X, ev.Y) {
+		if (Rect{24 + 3*(bw+10), y2, bw, 56}).Contains(ev.X, ev.Y) {
 			v.app.adjustBrightness(2)
 			v.Render(false)
+			return
+		}
+		y3 := py + 166
+		tw := (c.W - 48 - 20) / 3
+		if (Rect{24, y3, tw, 56}).Contains(ev.X, ev.Y) {
+			v.app.cfg.MangaRTL = !v.app.cfg.MangaRTL
+			_ = saveConfig(v.app.cfgPath, v.app.cfg)
+			v.Render(false)
+			return
+		}
+		if (Rect{24 + tw + 10, y3, tw, 56}).Contains(ev.X, ev.Y) {
+			v.app.cfg.NightMode = !v.app.cfg.NightMode
+			_ = saveConfig(v.app.cfgPath, v.app.cfg)
+			v.Render(true)
+			return
+		}
+		if (Rect{24 + 2*(tw+10), y3, tw, 56}).Contains(ev.X, ev.Y) {
+			v.menuOpen = false
+			v.app.showPowerMenu()
 			return
 		}
 		if ev.Y > 74 && ev.Y < py {
@@ -255,19 +288,37 @@ func (v *ImageReaderView) Handle(ev TouchEvent) {
 		return
 	}
 
+	next := func() { v.gotoPage(v.page+1, false) }
+	prev := func() { v.gotoPage(v.page-1, false) }
 	switch ev.Kind {
 	case TouchSwipeLeft:
-		v.gotoPage(v.page+1, false)
-	case TouchSwipeRight:
-		v.gotoPage(v.page-1, false)
-	case TouchTap:
-		if ev.X < c.W/3 {
-			v.gotoPage(v.page-1, false)
-		} else if ev.X > c.W*2/3 {
-			v.gotoPage(v.page+1, false)
+		if !v.isPDF && v.app.cfg.MangaRTL {
+			prev()
 		} else {
+			next()
+		}
+	case TouchSwipeRight:
+		if !v.isPDF && v.app.cfg.MangaRTL {
+			next()
+		} else {
+			prev()
+		}
+	case TouchTap:
+		if ev.X >= c.W/3 && ev.X <= c.W*2/3 {
 			v.menuOpen = true
 			v.Render(false)
+		} else if ev.X < c.W/3 {
+			if !v.isPDF && v.app.cfg.MangaRTL {
+				next()
+			} else {
+				prev()
+			}
+		} else {
+			if !v.isPDF && v.app.cfg.MangaRTL {
+				prev()
+			} else {
+				next()
+			}
 		}
 	}
 }
