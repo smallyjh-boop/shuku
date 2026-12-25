@@ -93,6 +93,13 @@
             android:name=".InstallReceiver"
             android:exported="false" />
 
+        <!-- 在线升级：把下载好的安装包交给系统安装器 -->
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="${applicationId}.update"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <service
             android:name=".NarrationService"
             android:exported="false"
