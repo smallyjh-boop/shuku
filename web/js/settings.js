@@ -596,12 +596,13 @@ function updateSec(s, ctx) {
     const app = isNative ? callJSON('appInfo') : null
     // 加上在线升级之前的 App 没有 appInfo，也不会自己更新：交给手机浏览器下载新版，装一次以后就能自动更新
     const oldApp = isNative && !app
-    const viaBrowser = (item, text) => h('button', { class: 'btn small primary', onclick: () => call('openExternal', (net.base || location.origin) + item.url) }, icon('download'), text)
+    const viaBrowser = (item, text, cls = ' primary') => h('button', { class: 'btn small' + cls, onclick: () => call('openExternal', (net.base || location.origin) + item.url) }, icon('download'), text)
     if (c.android) {
       if (app) {
         const old = (app.versionCode || 0) < c.android.versionCode
         rows.push(row('phone', '手机 App', `本机 ${app.versionName || ''}，最新 ${c.android.versionName}`,
-          old ? h('button', { class: 'btn small primary', onclick: () => call('updateApp') }, '更新') : h('span', { class: 'muted small-text' }, '已是最新')))
+          // 有的墨水屏阅读器在 App 里装不上：让浏览器下载同一个安装包（现在装着的旧版 App 也能用）
+          old ? [h('button', { class: 'btn small primary', onclick: () => call('updateApp') }, '更新'), viaBrowser(c.android, '用浏览器下载', '')] : h('span', { class: 'muted small-text' }, '已是最新')))
       } else if (oldApp) {
         rows.push(row('phone', '手机 App', `最新 ${c.android.versionName}。现在这个 App 还不会自己更新：点“下载新版”，用手机浏览器下载后装上（直接覆盖，书和设置都保留），以后就能自动更新`, viaBrowser(c.android, '下载新版')))
       } else rows.push(row('phone', '安卓手机 App', `最新 ${c.android.versionName}。手机浏览器打开这一页点下载，装好后 App 会自己检查更新`, link(c.android, '下载')))

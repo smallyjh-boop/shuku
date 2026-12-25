@@ -6,13 +6,18 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.widget.Toast
 import app.shuku.core.Http
@@ -86,15 +91,11 @@ object Updater {
             .show()
     }
 
+    /**
+     * 先下载、再打开系统安装器，不先查“允许安装”：墨水屏阅读器的系统是厂家改过的，查出来可能一直是不允许，
+     * 允许的那一页也可能没有，先查就永远下不了。系统安装器自己会问；没装成，回到书库时再给“去允许”“用浏览器下载”。
+     */
     private fun install(activity: MainActivity, info: Info) {
-        // 第一次要允许“书库”安装应用
-        if (!activity.packageManager.canRequestPackageInstalls()) {
-            activity.toast("请打开“允许安装应用”，然后回到书库再点一次“更新”")
-            try {
-                activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
-            } catch (e: Exception) {}
-            return
-        }
         if (busy) return
         busy = true
         activity.toast("正在下载新版本……")
@@ -103,16 +104,73 @@ object Updater {
         TransferService.begin(activity, job, "书库 App ${info.versionName}", "正在下载新版本")
         app.io.execute {
             try {
-                val f = fetch(info, "shuku-android.apk") { done, total ->
+                val f = fetch(info, ApkProvider.NAME) { done, total ->
                     TransferService.update(job, "正在下载新版本 · ${TransferService.mb(done)}", if (total > 0) done.toDouble() / total else -1.0)
                 }
-                installApk(activity.applicationContext, f)
+                activity.runOnUiThread { put(activity, f, info.url) }
             } catch (e: Exception) {
-                app.main.post { Toast.makeText(app, "更新失败：${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show() }
+                activity.runOnUiThread { stuck(activity, info.url, "更新失败：${e.message ?: e.javaClass.simpleName}", false) }
             } finally {
                 busy = false
                 TransferService.end(job)
             }
+        }
+    }
+
+    private val allowed get() = app.packageManager.canRequestPackageInstalls()
+
+    /** 打开过系统安装器、当时还没允许书库安装应用的安装包 */
+    private var asked: Pair<File, String>? = null
+    private var page = 0
+
+    /** 前台：打开系统安装器；打不开、或者 App 不在前台（要发通知）时，用 PackageInstaller */
+    private fun put(activity: MainActivity, f: File, url: String) {
+        asked = if (allowed) null else f to url
+        if (MainActivity.visible) try {
+            activity.startActivity(
+                Intent(Intent.ACTION_VIEW).setDataAndType(ApkProvider.uri(activity), "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            )
+            return
+        } catch (e: Exception) {}
+        app.io.execute {
+            try { installApk(app, f) } catch (e: Exception) {
+                activity.runOnUiThread { stuck(activity, url, "打不开系统的安装程序：${e.message ?: e.javaClass.simpleName}", !allowed) }
+            }
+        }
+    }
+
+    /** 没装成：说明原因，给出还能怎么办（[allow]：差“允许安装应用”） */
+    private fun stuck(activity: MainActivity, url: String, why: String, allow: Boolean) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val b = AlertDialog.Builder(activity)
+            .setTitle(if (allow) "书库还不能安装应用" else "没有更新成")
+            .setMessage(why)
+            .setNeutralButton("用浏览器下载") { _, _ -> asked = null; browse(activity, url) }
+            .setNegativeButton("以后") { _, _ -> asked = null }
+            .setOnCancelListener { asked = null }
+        if (allow) b.setPositiveButton("去允许") { _, _ -> if (!openAllowPage(activity)) browse(activity, url) }
+        b.show()
+    }
+
+    /** 有的阅读器没有“安装未知应用”那一页：每点一次换下一个能打开的设置页 */
+    private fun openAllowPage(activity: Activity): Boolean {
+        val own = Uri.parse("package:${activity.packageName}")
+        val pages = listOf(
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, own), Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, own), Intent(Settings.ACTION_SECURITY_SETTINGS)
+        )
+        repeat(pages.size) {
+            try { activity.startActivity(pages[page++ % pages.size]); return true } catch (e: Exception) {}
+        }
+        return false
+    }
+
+    /** 让浏览器下载同一个安装包（书库的 /dl/… 不用登录） */
+    private fun browse(activity: MainActivity, url: String) {
+        val full = app.link.url(url)
+        try { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(full))) } catch (e: Exception) {
+            activity.toast("没有能用的浏览器，请在电脑上打开：$full")
         }
     }
 
@@ -226,10 +284,17 @@ object Updater {
     }
 
     /** 回到 App 时：有等着确认的安装（通知发不出来的那种）就弹出来 */
-    fun showPendingInstall(activity: Activity) {
-        val c = pendingConfirm ?: return
-        pendingConfirm = null
-        try { activity.startActivity(c) } catch (e: Exception) {}
+    fun showPendingInstall(activity: MainActivity) {
+        val c = pendingConfirm
+        if (c != null) {
+            pendingConfirm = null
+            try { activity.startActivity(c) } catch (e: Exception) {}
+            return
+        }
+        // 从安装器或者设置页回来：允许了就接着装，还没允许就说明怎么办
+        val (f, url) = asked ?: return
+        if (allowed) put(activity, f, url)
+        else stuck(activity, url, "请点“去允许”，在打开的页面里允许书库安装应用，回来会接着装。打不开的话点“用浏览器下载”，下载完点开文件安装。", true)
     }
 
     /** 安装结束（装好、取消、失败）：收起“点这里安装”的通知 */
@@ -280,5 +345,32 @@ class InstallReceiver : BroadcastReceiver() {
                 Toast.makeText(ctx, "更新没有完成" + (if (msg.isNotEmpty()) "：$msg" else ""), Toast.LENGTH_LONG).show()
             }
         }
+    }
+}
+
+/** 把下载好的安装包交给系统安装器：只给这一个文件，只读，而且要书库临时授权（清单里 exported=false + grantUriPermissions） */
+class ApkProvider : ContentProvider() {
+    override fun onCreate() = true
+    override fun getType(uri: Uri) = "application/vnd.android.package-archive"
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        if (mode != "r" || uri.path != "/$NAME") throw java.io.FileNotFoundException(uri.toString())
+        return ParcelFileDescriptor.open(file(context!!), ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor {
+        val cols = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        return MatrixCursor(cols, 1).apply {
+            addRow(cols.map { if (it == OpenableColumns.DISPLAY_NAME) NAME else if (it == OpenableColumns.SIZE) file(context!!).length() else null })
+        }
+    }
+
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
+    override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
+
+    companion object {
+        const val NAME = "shuku-android.apk"
+        fun file(ctx: Context) = File(File(ctx.cacheDir, "update"), NAME)
+        fun uri(ctx: Context): Uri = Uri.parse("content://${ctx.packageName}.update/$NAME")
     }
 }
