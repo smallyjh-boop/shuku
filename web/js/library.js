@@ -105,7 +105,41 @@ export function renderLibrary(main, opts, ctx) {
     goalEl.classList.toggle('done', done)
     goalEl.hidden = false
   }).catch(() => {})
-  add(main, head, goalEl, quick, continueWrap, gridTitle, filters, grid, emptyEl, sentinel, ftWrap)
+  // 手机上没有侧栏：书架首页和分类页放一排分类（电脑上不显示，见 .cat-bar）
+  const catBar = (opts.view === 'home' && !tag) || opts.view === 'cat' ? h('nav', { class: 'cat-bar', 'aria-label': '分类' }) : null
+  let catWatch = null
+  function renderCats() {
+    if (!catBar) return
+    const cur = opts.view === 'cat' ? opts.category : ''
+    const list = (ctx.facets?.categories || []).filter(c => c.name !== '漫画' || c.name === cur)
+    if (cur && !list.some(c => c.name === cur)) list.unshift({ name: cur })
+    catBar.hidden = !list.length
+    if (!list.length) return
+    const hashOf = name => name ? '#/cat/' + encodeURIComponent(name) : '#/'
+    // 在分类之间换来换去不留历史：按一次返回就回到书架
+    const go = (e, name) => { if (name && cur && !e.ctrlKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); location.replace(hashOf(name)) } }
+    const link = (name, label, n) => h('a', { class: 'chip' + (name === cur ? ' on' : ''), href: hashOf(name), 'aria-current': name === cur ? 'page' : null, onclick: e => go(e, name) }, label, n ? h('small', null, n) : null)
+    const x = catBar.querySelector('.cat-row')?.scrollLeft
+    const row = h('div', { class: 'cat-row' }, link('', '全部分类'), list.map(c => link(c.name, c.name, c.count)))
+    const more = h('button', { class: 'chip cat-more', type: 'button', 'aria-label': '列出全部分类', title: '列出全部分类', onclick: () => {
+      const r = more.getBoundingClientRect()
+      // 和点那一排里的标签一样
+      const item = (name, label, n, i) => ({ label: n ? `${label}（${n}）` : label, icon: name === cur ? 'check' : 'folder', run: () => { if (name !== cur) row.children[i].click() } })
+      openMenu([item('', '全部分类', 0, 0), ...list.map((c, i) => item(c.name, c.name, c.count, i + 1))], { x: r.left, y: r.bottom + 4, title: '分类' })
+    } }, icon('chevron'))
+    fill(catBar, row, more)
+    // 一屏放得下就不用“展开”
+    const fit = () => { more.hidden = row.scrollWidth <= catBar.clientWidth + 1 }
+    catWatch?.disconnect()
+    if (window.ResizeObserver) (catWatch = new ResizeObserver(fit)).observe(catBar)
+    requestAnimationFrame(() => {
+      fit()
+      const on = row.querySelector('.on')
+      row.scrollLeft = x != null ? x : on ? on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2 : 0
+    })
+  }
+  renderCats()
+  add(main, head, goalEl, quick, continueWrap, gridTitle, catBar, filters, grid, emptyEl, sentinel, ftWrap)
 
   function query(extra = {}) {
     const p = new URLSearchParams()
@@ -394,8 +428,9 @@ export function renderLibrary(main, opts, ctx) {
   if (q) loadFulltext()
 
   return {
-    refresh() { loadContinue(); reload() },
+    refresh() { renderCats(); loadContinue(); reload() },
     destroy() {
+      catWatch?.disconnect()
       viewState.set(stateKey, { q, y: scrollY, count: offset })
       io.disconnect(); document.removeEventListener('keydown', onKey)
       bar?.remove()
