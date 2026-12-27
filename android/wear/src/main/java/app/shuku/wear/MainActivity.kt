@@ -200,9 +200,13 @@ class MainActivity : Activity() {
             Ui.action(this, R.drawable.ic_a_more, "更多") { moreMenu() }), Ui.lp(this, 14f))
     }
 
-    /** 更多：不常用的放这里（断开书库要再确认一次） */
+    /** 更多：不常用的放这里（诊断记录；断开书库要再确认一次） */
     private fun moreMenu() {
-        Pick.choose(this, "更多", listOf("断开书库"), -1) {
+        Pick.choose(this, "更多", listOf("诊断记录", "断开书库"), -1) { m ->
+            if (m == 0) {
+                startActivity(Intent(this, DiagActivity::class.java))
+                return@choose
+            }
             Pick.choose(this, "断开书库？手表上准备的离线听书也会删掉", listOf("断开", "取消"), -1) { k ->
                 if (k == 0) disconnect()
             }

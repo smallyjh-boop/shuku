@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
  *   /shuku/config/request 手表 → 手机：请手机发连接信息
  *   /shuku/config/error   手机 → 手表：发不了连接信息的原因（手机还没连书库、连不上书库）
  *   /shuku/tts/state      手机 → 手表：听书状态；手表 → 手机：请发一次状态
+ *   /shuku/diag           手表 → 手机：手表的诊断记录（卡死、闪退），抄进手机的诊断记录里
  *   /shuku/tts/<命令>      手表 → 手机：pause / resume / next / prev / stop；volume（消息内容是音量百分比）
  */
 object WearSync {
@@ -25,6 +26,7 @@ object WearSync {
     const val PATH_REQUEST = "/shuku/config/request"
     const val PATH_ERROR = "/shuku/config/error"
     const val PATH_STATE = "/shuku/tts/state"
+    const val PATH_DIAG = "/shuku/diag"
 
     @Volatile private var lastPush = 0L
     @Volatile private var hasWatch: Boolean? = null
@@ -96,6 +98,7 @@ class PhoneWearService : WearableListenerService() {
                 if (!r.optBoolean("ok")) WearSync.sendError(this, event.sourceNodeId, r.optString("message"))
             }
             path == WearSync.PATH_STATE -> WearSync.pushState(this, NarrationService.state(), force = true)
+            path == WearSync.PATH_DIAG -> String(event.data).lines().filter { it.isNotBlank() }.takeLast(20).forEach { Diag.log("手表｜" + it.take(1500)) }
             path == Relay.PATH_REQ -> RelayServer.serve(this, event.sourceNodeId, event.data)
             path.startsWith("/shuku/tts/") -> {
                 val cmd = path.removePrefix("/shuku/tts/")

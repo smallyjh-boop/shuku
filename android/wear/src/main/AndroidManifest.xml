@@ -57,6 +57,7 @@
             android:launchMode="singleTop" />
         <activity android:name=".TocActivity" android:exported="false" />
         <activity android:name=".BooksActivity" android:exported="false" />
+        <activity android:name=".DiagActivity" android:exported="false" />
         <activity
             android:name=".ConnectActivity"
             android:exported="false"
