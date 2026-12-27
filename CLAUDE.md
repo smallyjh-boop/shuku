@@ -36,6 +36,7 @@
 
 ## 在线升级（已做好）
 
+- 手表 App 的主线程上不要调 `MediaPlayer`、`TextToSpeech`、`AudioManager.getDevices`（1.0.0.39）：系统的媒体、音频服务没反应时会一直等，App 停在启动画面。播放走 `SoundPlayer`，手表语音走 `WatchVoice`，声音设备走 `AudioOut`（都在 `Lane` 线程上，超时就换一条）。`Diag` 看着主线程，约 30 秒没反应就记下调用栈、结束进程；`Diag.collect` 抄系统的 `ApplicationExitInfo`，有新的经 `/shuku/diag` 发给手机。复现办法：模拟器里 `kill -STOP $(pidof mediaserver)`，再暂停听书、重开首页。
 - 版本号 = 填的版本号（或 `android/gradle.properties`）+ `.` + run_number，比如 `1.0.0.12`；服务器 `-X main.version=`，手机 versionCode = run_number，手表 versionCode = 100000 + run_number，插件 manifest 的 version 也是它。
 - 服务器：镜像推到 `ghcr.io/smallyjh-boop/shuku:latest` 和 `:v版本号`（ghcr.io 上留最近 10 个版本，出问题时 compose 里改成 `:v旧版本号` 退回），compose 带 `com.centurylinklabs.watchtower.enable=true`，NAS 上泰好说的 `taihaoshuo-updater`（Watchtower，`--interval 60`）一分钟内自动换上。网页“检查更新”调它的 HTTP 接口：`SHUKU_UPDATE_URL=http://127.0.0.1:8741`、`SHUKU_UPDATE_TOKEN`（和泰好说 `deploy/docker-compose.yml` 里的 `WATCHTOWER_HTTP_API_TOKEN` 一样）。这个更新服务是泰好说装的，书库的 compose 里不要再建一个。
 - 手机、手表 App 和插件：安装包和 `clients.json` 打进镜像的 `/app/clients`，各端读 `/api/clients`（不用登录）、从 `/dl/{文件名}` 下载。旧版各端都依赖这两个接口，改的时候要兼容。

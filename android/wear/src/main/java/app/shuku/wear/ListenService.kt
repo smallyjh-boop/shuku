@@ -1,8 +1,6 @@
 package app.shuku.wear
 
 import app.shuku.core.BookPos
-import app.shuku.core.DeviceSpeech
-import app.shuku.core.MixedText
 import app.shuku.core.BookText
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -24,18 +22,14 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
-import android.media.MediaPlayer
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
-import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
@@ -45,7 +39,9 @@ import java.util.Locale
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -73,7 +69,10 @@ class ListenService : Service() {
 
     /** 一句的合成任务。far：提前准备离线听的，单独一个线程排队，不挡着马上要读的句子 */
     private class Job(val future: CompletableFuture<Clip>, val far: Boolean)
-    private class Start(val toc: JSONObject, val ci: Int, val frac: Double, val ch: JSONObject)
+    private class Start(val toc: JSONObject, val ci: Int, val frac: Double, val ch: Cut)
+
+    /** 取到的一章，正文已经切好句（在后台切，长的一章要一阵） */
+    private class Cut(val meta: JSONObject, val len: Int, val parts: List<BookText.Sentence>)
 
     /** 提前准备时离线听书的空间满了 */
     private class PackFull : IOException("离线听书的空间满了")
@@ -149,7 +148,7 @@ class ListenService : Service() {
     private var timerMin = 0 // 0 不定时，>0 分钟，-1 读完本章
     private var timerEnd = 0L
     private var pausedByFocus = false
-    private var stopped = false
+    @Volatile private var stopped = false
     private var gen = 0 // 每次重新开始（换书、换位置）加一，旧的后台结果作废
     private var playToken = 0
 
@@ -160,7 +159,9 @@ class ListenService : Service() {
     private var serverError = ""
     private var errorsInRow = 0
 
-    private var player: MediaPlayer? = null
+    // 播放器、手表语音都在各自的线程上（见 Lane）：系统那边卡住时，主线程不会跟着卡死
+    private val sound by lazy { SoundPlayer(this, handler) }
+    private var player: SoundPlayer.Track? = null
     private var playerSeg: Seg? = null
     private var playerFile: File? = null
     private val audioJobs = HashMap<Seg, Job>()
@@ -171,9 +172,8 @@ class ListenService : Service() {
     private var lastPrepare = 0L
     private var preparing = false
     private var bytesPerSec = 6000.0 // 语音每秒多少字节（书库的微软语音是 48kbps），播放时按实际校正
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
-    private var utterance: String? = null
+    private val voice by lazy { WatchVoice(this, handler) }
+    private var voiceUsed = false
 
     private var listenSince = 0L
     private var lastSave = 0L
@@ -204,7 +204,8 @@ class ListenService : Service() {
         // startForegroundService 之后 5 秒内必须调用 startForeground
         goForeground()
         registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
-        audio.registerAudioDeviceCallback(devices, handler)
+        // 登记时系统要先把声音设备列一遍，也放到后台；登记上以后马上会回来一次
+        AudioOut.post { if (!stopped) audio.registerAudioDeviceCallback(devices, handler) }
         val old = File(cacheDir, "tts") // 旧版放语音的地方
         app.io.execute { old.deleteRecursively() }
     }
@@ -239,10 +240,11 @@ class ListenService : Service() {
         }
         gen++
         try { unregisterReceiver(noisy) } catch (e: Exception) {}
-        audio.unregisterAudioDeviceCallback(devices)
+        AudioOut.post { audio.unregisterAudioDeviceCallback(devices) }
         handler.removeCallbacksAndMessages(null)
         releasePlayer()
-        tts?.shutdown()
+        voice.close()
+        sound.quit()
         session.release()
         focusRequest?.let { audio.abandonAudioFocusRequest(it) }
         releaseLock()
@@ -263,11 +265,11 @@ class ListenService : Service() {
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
             // 等着连耳机：连上了就开始读
-            if (needOutput && AudioOut.ok(this@ListenService)) resume()
+            AudioOut.refresh(this@ListenService) { if (needOutput && AudioOut.ok(this@ListenService)) resume() }
         }
 
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
-            if (playing && !AudioOut.ok(this@ListenService)) userPause()
+            AudioOut.refresh(this@ListenService) { if (playing && !AudioOut.ok(this@ListenService)) userPause() }
         }
     }
 
@@ -284,7 +286,7 @@ class ListenService : Service() {
         lastReason = ""
         val my = ++gen
         releasePlayer()
-        tts?.stop()
+        voice.stop()
         clearAudio()
         queue.clear()
         index = 0
@@ -351,8 +353,9 @@ class ListenService : Service() {
                 val chs = toc.optJSONArray("chapters") ?: JSONArray()
                 if (chs.length() == 0) throw IOException("这本书没有可以朗读的文字")
                 ci = ci.coerceIn(0, chs.length() - 1)
-                Start(toc, ci, fr, f.chapter(ci, toc.optLong("file_id"), chs.optJSONObject(ci)))
+                Start(toc, ci, fr, cut(f.chapter(ci, toc.optLong("file_id"), chs.optJSONObject(ci))))
             }
+            AudioOut.load(this) // 现在连着什么耳机：在后台先问好，下面开始放时直接看结果
             // 换书了就删掉别的书准备的语音；这本书前面听过的也删掉
             r.getOrNull()?.let { s -> runCatching { ListenStore.prepare(this, id, s.toc.optLong("file_id"), s.ci - 1) } }
             handler.post {
@@ -402,11 +405,15 @@ class ListenService : Service() {
         }
     }
 
-    private fun segsOf(i: Int, ch: JSONObject): List<Seg> {
+    private fun cut(ch: JSONObject): Cut {
         val text = BookText.format(ch.optString("text"))
         ch.remove("text") // 只留 start、chars、total 算进度，正文不占内存
-        val chap = Chap(i, ch, ch.optString("title"), text.length)
-        return BookText.sentences(text).mapIndexed { n, s -> Seg(chap, n, s.text, s.start, nextSeq++) }
+        return Cut(ch, text.length, BookText.sentences(text))
+    }
+
+    private fun segsOf(i: Int, ch: Cut): List<Seg> {
+        val chap = Chap(i, ch.meta, ch.meta.optString("title"), ch.len)
+        return ch.parts.mapIndexed { n, s -> Seg(chap, n, s.text, s.start, nextSeq++) }
     }
 
     /** 手机上也在读：先让手机停下，不要两边一起出声 */
@@ -482,46 +489,31 @@ class ListenService : Service() {
 
     private fun startPlayer(seg: Seg, file: File) {
         releasePlayer()
-        val p = MediaPlayer()
-        try {
-            p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            p.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
-            p.setDataSource(file.path)
-            p.setOnCompletionListener { if (player === p) advance() }
-            p.setOnErrorListener { _, _, _ ->
-                if (player === p) {
-                    releasePlayer()
-                    dropBroken(seg, file)
-                    if (++errorsInRow >= 3) pauseAt("音频无法播放") else advance()
-                }
-                true
-            }
-            p.prepare()
-            // 书库听书包是 1 倍速的：手表放的时候调语速（以前按语速合成的文件按比例调）
-            val rate = speed / ListenStore.speedOf(file)
-            if (kotlin.math.abs(rate - 1) > 0.01) try { p.playbackParams = p.playbackParams.setSpeed(rate.toFloat()) } catch (e: Exception) {}
+        // 书库听书包是 1 倍速的：手表放的时候调语速（以前按语速合成的文件按比例调）
+        val rate = speed / ListenStore.speedOf(file)
+        playerSeg = seg
+        playerFile = file
+        player = sound.play(file, rate.toFloat(), onReady = { ms ->
             // 按实际的时长校正“每秒多少字节”，算离线能听多久
-            val ms = p.duration
             if (ms > 1000 && file.length() > 0) bytesPerSec = bytesPerSec * 0.8 + file.length() * 1000.0 / ms * 0.2
-            p.start()
-            player = p
-            playerSeg = seg
-            playerFile = file
             errorsInRow = 0
-            status = ""
+            if (playing) status = ""
             publish()
-        } catch (e: Exception) {
-            // 文件坏了：删掉重新合成（没网时改用手表语音）
-            if (player === p) {
-                player = null
-                playerSeg = null
+        }, onEnd = { advance() }, onFail = { e, stuck ->
+            player = null
+            playerSeg = null
+            playerFile = null
+            if (stuck) {
+                // 系统的播放器没反应（文件没坏）：停下来告诉用户，再点一次会换一个新的播放器
+                pauseAt("手表的播放器没有反应，请再点一次播放")
+            } else {
+                // 文件坏了：删掉重新合成（没网时改用手表语音）
+                dropBroken(seg, file)
+                if (++errorsInRow >= 3) {
+                    if (useDevice) pauseAt("音频无法播放") else fallback(e)
+                } else if (playing) playCurrent()
             }
-            p.release()
-            dropBroken(seg, file)
-            if (++errorsInRow >= 3) {
-                if (useDevice) pauseAt("音频无法播放") else fallback(e)
-            } else playCurrent()
-        }
+        })
     }
 
     // 放不了的语音文件：马上删掉（下面紧接着重试，不能再拿到它）
@@ -774,7 +766,7 @@ class ListenService : Service() {
         val fid = fileId
         val meta = chapters.optJSONObject(ni)
         io.execute {
-            val r = runCatching { f.chapter(ni, fid, meta) }
+            val r = runCatching { cut(f.chapter(ni, fid, meta)) }
             if (r.isSuccess) runCatching { f.prune(ni, fid) }
             handler.post {
                 if (my != gen || stopped) return@post
@@ -840,7 +832,7 @@ class ListenService : Service() {
         status = ""
         handler.removeCallbacks(idleStop)
         releasePlayer()
-        tts?.stop()
+        voice.stop()
         requestFocus()
         if (listenSince == 0L) listenSince = SystemClock.elapsedRealtime()
         playCurrent()
@@ -859,8 +851,8 @@ class ListenService : Service() {
         status = why
         if (playing) {
             playing = false
-            player?.takeIf { it.isPlaying }?.pause()
-            tts?.stop()
+            player?.pause()
+            voice.stop()
             saveProgress()
         }
         listenSince = 0
@@ -897,8 +889,8 @@ class ListenService : Service() {
         listenSince = SystemClock.elapsedRealtime()
         val p = player
         val seg = queue.getOrNull(index)
-        if (p != null && seg != null && playerSeg === seg && AudioOut.ok(this)) {
-            p.start()
+        if (p != null && seg != null && playerSeg === seg && !p.stuck() && AudioOut.ok(this)) {
+            p.resume()
             acquireLock()
             publish()
         } else {
@@ -921,7 +913,7 @@ class ListenService : Service() {
         gen++
         playing = false
         releasePlayer()
-        tts?.stop()
+        voice.stop()
         handler.removeCallbacks(timerTask)
         handler.removeCallbacks(idleStop)
         handler.removeCallbacks(offlineTask)
@@ -940,10 +932,7 @@ class ListenService : Service() {
     }
 
     private fun releasePlayer() {
-        player?.let {
-            try { it.stop() } catch (e: Exception) {}
-            it.release()
-        }
+        player?.release()
         player = null
         playerSeg = null
         playerFile = null
@@ -999,55 +988,28 @@ class ListenService : Service() {
     // ---------- 手表自带语音 ----------
 
     private fun speakDevice(seg: Seg) {
-        val t = tts
-        if (t == null || !ttsReady) {
+        if (!voiceUsed) {
+            voiceUsed = true
             status = "准备手表语音…"
             publish()
-            if (t == null) tts = TextToSpeech(this) { st ->
-                handler.post {
-                    ttsReady = st == TextToSpeech.SUCCESS
-                    if (!ttsReady) {
-                        tts?.shutdown()
-                        tts = null
-                        deviceTrouble("手表上没有可用的语音引擎")
-                        return@post
-                    }
-                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(id: String?) {}
-                        override fun onDone(id: String?) {
-                            handler.post { if (id == utterance) { errorsInRow = 0; advance() } }
-                        }
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(id: String?) {
-                            handler.post { if (id == utterance) { if (++errorsInRow >= 3) pauseAt("手表语音朗读失败") else advance() } }
-                        }
-                    })
-                    if (playing && useDevice) queue.getOrNull(index)?.let { speakDevice(it) }
-                }
+        }
+        voice.speak(seg.text, speed.toFloat(), object : WatchVoice.Listener {
+            override fun onSpeaking(missing: List<String>) {
+                status = if (missing.isNotEmpty()) "手表语音没有${missing.joinToString("、")}，跳过了一部分" else ""
+                publish()
             }
-            return
-        }
-        // 一句里混着几种文字：切成几段，每段换成那种语言的声音接着读；手表没有的语言跳过那一段
-        t.setSpeechRate(speed.toFloat())
-        val base = "$gen:${seg.chap.i}:${seg.n}"
-        var first = true
-        var last: String? = null
-        val missing = LinkedHashSet<String>()
-        for ((k, run) in MixedText.runs(seg.text).withIndex()) {
-            if (!DeviceSpeech.use(t, run.locale)) { missing += MixedText.langName(run.locale); continue }
-            val id = "$base#$k"
-            t.speak(run.text, if (first) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(), id)
-            first = false
-            last = id
-        }
-        if (last == null) {
-            deviceTrouble("手表自带语音不会读" + missing.joinToString("、").ifEmpty { "这种语言" })
-            return
-        }
-        utterance = last
-        status = if (missing.isNotEmpty()) "手表语音没有${missing.joinToString("、")}，跳过了一部分" else ""
-        publish()
+
+            override fun onDone() {
+                errorsInRow = 0
+                advance()
+            }
+
+            override fun onError() {
+                if (++errorsInRow >= 3) pauseAt("手表语音朗读失败") else advance()
+            }
+
+            override fun onUnusable(why: String) = deviceTrouble(why)
+        })
     }
 
     /** 两种语音都用不了 */
@@ -1077,11 +1039,11 @@ class ListenService : Service() {
         val p = player
         val f = playerFile
         if (p != null && f != null && !useDevice) {
-            if (playing && p.isPlaying) try { p.playbackParams = p.playbackParams.setSpeed((speed / ListenStore.speedOf(f)).toFloat()) } catch (e: Exception) {}
+            if (playing) p.setRate((speed / ListenStore.speedOf(f)).toFloat())
             else releasePlayer() // 暂停中：继续时按新语速重新开始这一句
         } else if (playing) {
             releasePlayer()
-            tts?.stop()
+            voice.stop()
             playCurrent()
         }
         publish()
@@ -1105,7 +1067,7 @@ class ListenService : Service() {
         }
         releasePlayer()
         if (playing) {
-            tts?.stop()
+            voice.stop()
             playCurrent()
         } else prefetch()
         publish()
@@ -1448,15 +1410,46 @@ object AudioOut {
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET,
     )
 
-    private fun outputs(ctx: Context): Array<AudioDeviceInfo> =
-        (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+    /** 现在能出声的设备种类；null 是还没问到 */
+    @Volatile private var types: Set<Int>? = null
+    private var lane: Lane? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    /** 问系统有哪些声音设备要等音频服务回话，都在单独的线程上问；卡住了就换一条 */
+    @Synchronized
+    fun post(task: () -> Unit) {
+        val old = lane
+        val l = if (old == null || old.stuck(8000)) {
+            old?.let { Diag.log("声音设备查不出来：${it.where()}"); it.quit() }
+            Lane("shuku-audio").also { lane = it }
+        } else old
+        l.post(task)
+    }
+
+    private fun query(ctx: Context) {
+        val am = ctx.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        types = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }.toSet()
+    }
+
+    /** 重新问一次，问到了在主线程做 then */
+    fun refresh(ctx: Context, then: () -> Unit = {}) = post {
+        query(ctx)
+        main.post(then)
+    }
+
+    /** 在后台线程调用：问到为止，最多等 3 秒（问不到就用上次的） */
+    fun load(ctx: Context) {
+        val done = CountDownLatch(1)
+        post { try { query(ctx) } finally { done.countDown() } }
+        done.await(3, TimeUnit.SECONDS)
+    }
 
     /** 连着蓝牙耳机或音箱 */
-    fun external(ctx: Context) = outputs(ctx).any { it.type in EXTERNAL }
+    fun external(): Boolean = types.orEmpty().any { it in EXTERNAL }
 
     /** 手表有扬声器 */
     fun hasSpeaker(ctx: Context) = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_AUDIO_OUTPUT) &&
-        outputs(ctx).any { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER in types.orEmpty()
 
     /** 用户同意过用手表扬声器读 */
     var speakerOk: Boolean
@@ -1465,7 +1458,7 @@ object AudioOut {
             WearApp.app.config.prefs.edit().putBoolean("listen_speaker", v).apply()
         }
 
-    fun ok(ctx: Context) = external(ctx) || (speakerOk && hasSpeaker(ctx))
+    fun ok(ctx: Context) = external() || (speakerOk && hasSpeaker(ctx))
 
     /** 去连蓝牙耳机：Wear OS 5 起用系统的“输出设备”面板，没有就打开蓝牙设置 */
     fun choose(ctx: Context) {

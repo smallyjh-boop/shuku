@@ -40,6 +40,7 @@ class WearApp : Application() {
     override fun onCreate() {
         super.onCreate()
         app = this
+        Diag.init(this) // 最先：后面哪一步卡住了，它都能记下来、自己重来
         Http.userAgent = "ShukuWatch/${BuildConfig.VERSION_NAME}"
         // 连不上的地址几秒就放弃（手表经手机蓝牙转发、手机没开 Tailscale 时，不用等完整个请求的超时）
         Http.maxConnectMs = 5000
@@ -51,10 +52,11 @@ class WearApp : Application() {
             NotificationChannel(CH_LISTEN, "听书", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         watchNetwork()
         // 手机在身边时，出门也能经手机连书库（见 PhoneRelay）
-        PhoneRelay.start()
         PhoneRelay.refreshAsync(this)
         // 一周没听的离线听书包删掉
         io.execute { runCatching { ListenStore.expire(this, 7 * 24 * 3600_000L) } }
+        // 上次是不是卡死过、闪退过：有新的就顺便告诉手机（手机的“诊断记录”里能看到）
+        io.execute { runCatching { if (Diag.collect(this)) DiagActivity.toPhone(this) } }
     }
 
     /** 令牌失效：这块手表在书库的“设备”里被移除了 */
