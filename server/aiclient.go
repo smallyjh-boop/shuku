@@ -132,6 +132,17 @@ func (e aiHTTPError) Error() string {
 	return fmt.Sprintf("AI 返回 %d：%s", e.code, e.msg)
 }
 
+// 被转到别的网站时不带 Key（Authorization 标准库自己会去掉）
+var aiHTTP = &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	if len(via) > 5 {
+		return errors.New("转来转去，接口地址不正确")
+	}
+	if req.URL.Host != via[0].URL.Host {
+		req.Header.Del("x-api-key")
+	}
+	return nil
+}}
+
 func aiSend(ctx context.Context, method, u, key string, body any) (int, http.Header, []byte, error) {
 	var rd io.Reader
 	if body != nil {
@@ -153,7 +164,7 @@ func aiSend(ctx context.Context, method, u, key string, body any) (int, http.Hea
 	if strings.HasSuffix(u, "/"+aiKindMessages) {
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := aiHTTP.Do(req)
 	if err != nil {
 		return 0, nil, nil, fmt.Errorf("AI 请求失败：%s", simplifyNetErr(err))
 	}

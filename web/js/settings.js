@@ -631,7 +631,7 @@ function updateSec(s, ctx) {
     }
     if (c.wear) {
       rows.push(app
-        ? row('watch', '手表 App', `最新 ${c.wear.versionName}。点“更新手表”会下载安装包，再交给 Wear OS 工具箱装到手表上`, h('button', { class: 'btn small', onclick: () => call('updateWatchApp') }, '更新手表'))
+        ? row('watch', '手表 App', `最新 ${c.wear.versionName}。手表自己会升级（手表书库“更多 → 检查升级”）；手表上装不了、或者是 1.0.0.39 以前的旧版时，点“更新手表”，用 Wear OS 工具箱装`, h('button', { class: 'btn small', onclick: () => call('updateWatchApp') }, '更新手表'))
         : oldApp
           ? row('watch', '手表 App', `最新 ${c.wear.versionName}。用手机浏览器下载后，用 Wear OS 工具箱装到手表上（手机 App 更新以后可以直接点“更新手表”）`, viaBrowser(c.wear, '下载'))
           : row('watch', 'Wear OS 手表 App', `最新 ${c.wear.versionName}。用 Wear OS 工具箱或电脑的 adb 安装`, link(c.wear, '下载')))

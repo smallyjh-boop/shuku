@@ -29,6 +29,7 @@ func routes() http.Handler {
 	mux.HandleFunc("GET /api/ping", handlePing)
 	// 在线升级：各端安装包（不用登录）、通知更新服务
 	mux.HandleFunc("GET /api/clients", handleClients)
+	mux.HandleFunc("GET /api/clients/part/{name}", handleClientPart)
 	mux.HandleFunc("GET /dl/{name}", handleDownloadClient)
 	mux.HandleFunc("GET /api/dict", a(handleDict))
 	mux.HandleFunc("GET /api/dict/t2s", a(handleDictT2S))

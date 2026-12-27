@@ -1,5 +1,6 @@
 package app.shuku.wear
 
+import android.app.Activity
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -28,6 +30,10 @@ class WearApp : Application() {
     lateinit var link: ServerLink
     val io = Executors.newFixedThreadPool(3)
     val main = Handler(Looper.getMainLooper())
+
+    /** 屏幕上正开着书库的页面 */
+    @Volatile var shown = false
+        private set
 
     private val pingPool = Executors.newCachedThreadPool()
     private val probeLock = Any()
@@ -53,6 +59,18 @@ class WearApp : Application() {
         watchNetwork()
         // 手机在身边时，出门也能经手机连书库（见 PhoneRelay）
         PhoneRelay.refreshAsync(this)
+        // 充电时自己升级（看得见、正在听书时不装）
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            private var n = 0
+            override fun onActivityStarted(a: Activity) { shown = ++n > 0 }
+            override fun onActivityStopped(a: Activity) { shown = --n > 0 }
+            override fun onActivityCreated(a: Activity, b: Bundle?) {}
+            override fun onActivityResumed(a: Activity) {}
+            override fun onActivityPaused(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
+        })
+        io.execute { runCatching { UpgradeJob.plan(this) }; runCatching { Upgrade.clean(this) } }
         // 一周没听的离线听书包删掉
         io.execute { runCatching { ListenStore.expire(this, 7 * 24 * 3600_000L) } }
         // 上次是不是卡死过、闪退过：有新的就顺便告诉手机（手机的“诊断记录”里能看到）

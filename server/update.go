@@ -13,10 +13,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -112,6 +114,38 @@ func handleDownloadClient(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	http.ServeFile(w, r, p)
+}
+
+// GET /api/clients/part/{name}?from=&len=：一段一段地下载安装包。手表经手机转发时只能走 /api/，一次也传不了整个包；
+// 断了从断的地方接着下。大小、校验值在 /api/clients 里
+func handleClientPart(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if _, ok := clientFiles[name]; !ok {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.Open(filepath.Join(clientsDir(), name))
+	if err != nil {
+		errJSON(w, 404, "这个书库里没有安装包")
+		return
+	}
+	defer f.Close()
+	from, err1 := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+	n, err2 := strconv.ParseInt(r.URL.Query().Get("len"), 10, 64)
+	if err1 != nil || err2 != nil || from < 0 || n <= 0 {
+		errJSON(w, 400, "格式不正确")
+		return
+	}
+	b := make([]byte, min(n, 1<<20))
+	k, err := f.ReadAt(b, from)
+	if err != nil && err != io.EOF {
+		errJSON(w, 500, "读不出安装包")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(k))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(b[:k])
 }
 
 func updaterURL() string   { return strings.TrimRight(env("SHUKU_UPDATE_URL", ""), "/") }
