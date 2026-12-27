@@ -4,15 +4,12 @@ package main
 // 读音用微软自然语音（按语言挑音色），什么语言都能读。本地字典的数据见 dict_build.go。
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha1"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"regexp"
@@ -539,50 +536,9 @@ func handleDict(w http.ResponseWriter, r *http.Request) {
 
 // ---------- AI 解释 ----------
 
-// 调用设置里的 AI（OpenAI 兼容接口），返回去掉思考过程的回答
+// 调用设置里的 AI（见 aiclient.go），返回去掉思考过程的回答
 func aiChat(ctx context.Context, system, user string, temperature float64) (string, error) {
-	c := aiConfig()
-	if !c.Enabled || c.BaseURL == "" || c.Model == "" {
-		return "", errors.New("AI 未配置")
-	}
-	body, _ := json.Marshal(map[string]any{
-		"model":       c.Model,
-		"temperature": temperature,
-		"messages": []map[string]string{
-			{"role": "system", "content": system},
-			{"role": "user", "content": user},
-		},
-	})
-	url := strings.TrimRight(c.BaseURL, "/")
-	if !strings.HasSuffix(url, "/chat/completions") {
-		url += "/chat/completions"
-	}
-	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	if c.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("AI 请求失败：%s", simplifyNetErr(err))
-	}
-	defer resp.Body.Close()
-	rb, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("AI 返回 %d：%s", resp.StatusCode, truncate(string(rb), 200))
-	}
-	var cr struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if json.Unmarshal(rb, &cr) != nil || len(cr.Choices) == 0 {
-		return "", errors.New("AI 返回格式不正确")
-	}
-	content := thinkRe.ReplaceAllString(cr.Choices[0].Message.Content, "")
-	return strings.TrimSpace(content), nil
+	return aiCall(ctx, aiConfig(), system, user, temperature)
 }
 
 var thinkRe = regexp.MustCompile(`(?s)<think>.*?</think>`)

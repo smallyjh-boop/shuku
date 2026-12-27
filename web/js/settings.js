@@ -12,6 +12,7 @@ const AI_PRESETS = [
   ['zhipu', '智谱 GLM', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4-flash'],
   ['openai', 'OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini'],
   ['ollama', 'NAS 本地 Ollama', 'http://ollama:11434/v1', 'qwen2.5:7b'],
+  ['relay', '中转站 / 其他（自己填）', '', ''],
 ]
 
 export async function renderSettings(main, ctx) {
@@ -235,10 +236,18 @@ function recognition(s, ctx) {
   const ai = s.ai || {}
   const en = h('input', { type: 'checkbox', checked: ai.enabled })
   const preset = h('select', { class: 'input' }, AI_PRESETS.map(([v, l]) => h('option', { value: v }, l)))
-  const base = h('input', { class: 'input', value: ai.base_url || '', placeholder: 'https://api.deepseek.com/v1' })
+  const base = h('input', { class: 'input', value: ai.base_url || '', placeholder: 'https://中转站域名/v1' })
   const key = h('input', { class: 'input', value: ai.api_key || '', placeholder: 'sk-…', autocomplete: 'off' })
-  const model = h('input', { class: 'input', value: ai.model || '', placeholder: 'deepseek-chat' })
-  preset.onchange = () => { const p = AI_PRESETS.find(x => x[0] === preset.value); if (p && p[2]) { base.value = p[2]; model.value = p[3] } }
+  const model = h('input', { class: 'input', value: ai.model || '', placeholder: '点下面“获取模型”挑，或者手动填', list: 'ai-models' })
+  const models = h('datalist', { id: 'ai-models' })
+  preset.onchange = () => {
+    const p = AI_PRESETS.find(x => x[0] === preset.value)
+    if (!p || !p[0]) return
+    // 换了一家：旧的 Key 不能用在新地址上，清掉让人重填
+    if (base.value.trim() !== p[2]) key.value = ''
+    base.value = p[2]; model.value = p[3]
+    if (!p[2]) base.focus()
+  }
   const out = h('div')
   const thr = h('input', { type: 'range', min: 0.5, max: 0.99, step: 0.01, value: s.auto_threshold, style: { flex: 1 } })
   const thrVal = h('span', { class: 'muted', style: { width: '44px', textAlign: 'right' } }, Math.round(s.auto_threshold * 100) + '%')
@@ -257,6 +266,19 @@ function recognition(s, ctx) {
     } catch (e) { fill(out, h('p', { class: 'small-text', style: { color: 'var(--danger)' } }, e.message)) }
     btn.disabled = false
   }
+  // 问接口有哪些模型：列出来点一下就填上
+  async function loadModels(btn) {
+    btn.disabled = true
+    fill(out, h('p', { class: 'muted small-text' }, '正在获取模型…'))
+    try {
+      const list = (await api('/api/ai/models', { method: 'POST', body: body() })).models
+      fill(models, ...list.map(m => h('option', { value: m })))
+      const pick = h('select', { class: 'input', 'aria-label': '挑一个模型' }, h('option', { value: '' }, `有 ${list.length} 个模型，挑一个…`), ...list.map(m => h('option', { value: m, selected: m === model.value.trim() }, m)))
+      pick.onchange = () => { if (pick.value) model.value = pick.value }
+      fill(out, pick)
+    } catch (e) { fill(out, h('p', { class: 'small-text', style: { color: 'var(--danger)' } }, e.message)) }
+    btn.disabled = false
+  }
   async function saveAll() {
     try {
       const r = await putSettings({ ai: body(), auto_threshold: +thr.value, categories: cats.value.split(/[、,，\s]+/).filter(Boolean), scan_minutes: scanMin.value })
@@ -270,10 +292,10 @@ function recognition(s, ctx) {
       h('div', { class: 'set-row' }, h('div', null, h('div', { class: 'l' }, '用 AI 识别书名'), h('div', { class: 'h' }, '关闭时只用文件名规则和书里的内嵌信息')), h('label', { class: 'switch' }, en, h('i'))),
       h('div', { class: 'form-grid' },
         h('label', { class: 'field' }, h('span', null, '服务商'), preset),
-        h('label', { class: 'field' }, h('span', null, '模型'), model),
-        h('label', { class: 'field full' }, h('span', null, '接口地址（OpenAI 兼容）'), base),
+        h('label', { class: 'field' }, h('span', null, '模型'), model, models),
+        h('label', { class: 'field full' }, h('span', null, '接口地址'), base, h('small', null, '各种中转站（one-api、new-api 等）都行：填中转站给的地址和 Key，少写 /v1 也认。OpenAI、Claude 两种接口格式自动识别')),
         h('label', { class: 'field full' }, h('span', null, 'API Key'), key, h('small', null, '本地 Ollama 不需要 Key'))),
-      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: e => test(e.currentTarget) }, icon('sparkle'), '用示例测试')),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: e => loadModels(e.currentTarget) }, '获取模型'), h('button', { class: 'btn', onclick: e => test(e.currentTarget) }, icon('sparkle'), '用示例测试')),
       out,
       h('div', { class: 'field' }, h('span', null, '自动整理的把握门槛'), h('div', { class: 'row' }, thr, thrVal),
         h('small', null, '识别把握高于这个值，直接改名归档；低于这个值，先放进“待确认”等你核对')),

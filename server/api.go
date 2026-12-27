@@ -109,6 +109,7 @@ func routes() http.Handler {
 	mux.HandleFunc("GET /api/settings", a(handleGetSettings))
 	mux.HandleFunc("PUT /api/settings", ad(handlePutSettings))
 	mux.HandleFunc("POST /api/ai/test", ad(handleAITest))
+	mux.HandleFunc("POST /api/ai/models", ad(handleAIModels))
 	mux.HandleFunc("GET /api/preview-template", ad(handlePreviewTemplate))
 	mux.HandleFunc("GET /api/storage", ad(handleStorage))
 	mux.HandleFunc("POST /api/storage/clean", ad(handleStorageClean))
@@ -1560,6 +1561,23 @@ func handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 400, "格式不正确")
 		return
 	}
+	// 换了接口地址但没重填 Key：什么都先别存，让他重填
+	var na AIConfig
+	if v, ok := req["ai"]; ok && json.Unmarshal(v, &na) == nil {
+		if err := fillAIKey(&na, aiConfig()); err != nil {
+			errJSON(w, 400, err.Error())
+			return
+		}
+	}
+	var nt TTSConfig
+	if v, ok := req["tts"]; ok && json.Unmarshal(v, &nt) == nil {
+		old := ttsConfig().OpenAI
+		k := AIConfig{BaseURL: nt.OpenAI.BaseURL, APIKey: nt.OpenAI.APIKey}
+		if err := fillAIKey(&k, AIConfig{BaseURL: old.BaseURL, APIKey: old.APIKey}); err != nil {
+			errJSON(w, 400, "语音接口："+err.Error())
+			return
+		}
+	}
 	for k, v := range req {
 		switch k {
 		case "server_name", "series_template", "scan_minutes":
@@ -1598,9 +1616,10 @@ func handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		case "tts":
 			var t TTSConfig
 			if json.Unmarshal(v, &t) == nil {
-				if strings.Contains(t.OpenAI.APIKey, "•") {
-					t.OpenAI.APIKey = ttsConfig().OpenAI.APIKey
-				}
+				// 打码的 Key 换回存着的那个；换了地址又没重填的，上面已经拦下了
+				k2 := AIConfig{BaseURL: t.OpenAI.BaseURL, APIKey: t.OpenAI.APIKey}
+				fillAIKey(&k2, AIConfig{BaseURL: ttsConfig().OpenAI.BaseURL, APIKey: ttsConfig().OpenAI.APIKey})
+				t.OpenAI.APIKey = k2.APIKey
 				setSetting(k, toJSON(t))
 			}
 		case "online_meta":
@@ -1619,10 +1638,7 @@ func handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		case "ai":
 			var a AIConfig
 			if json.Unmarshal(v, &a) == nil {
-				old := aiConfig()
-				if strings.Contains(a.APIKey, "•") {
-					a.APIKey = old.APIKey // 前端回传的是打码后的 key，保留原值
-				}
+				fillAIKey(&a, aiConfig()) // 前端回传的是打码后的 key，保留原值
 				setSetting(k, toJSON(a))
 			}
 		}
@@ -1634,8 +1650,9 @@ func handleAITest(w http.ResponseWriter, r *http.Request) {
 	var a AIConfig
 	readJSON(r, &a)
 	old := aiConfig()
-	if strings.Contains(a.APIKey, "•") || a.APIKey == "" {
-		a.APIKey = old.APIKey
+	if err := fillAIKey(&a, old); err != nil {
+		errJSON(w, 400, err.Error())
+		return
 	}
 	a.Enabled = true
 	// 用这份配置测试（不写进设置：测试的时候别的书照常用原来的配置识别）
