@@ -547,25 +547,48 @@ func openaiSynth(ctx context.Context, c TTSConfig, text, voice string, speed flo
 		voice = c.OpenAI.Voice
 	}
 	body, _ := json.Marshal(map[string]any{"model": c.OpenAI.Model, "input": text, "voice": voice, "speed": speed, "response_format": "mp3"})
-	u := strings.TrimRight(c.OpenAI.BaseURL, "/")
-	if !strings.HasSuffix(u, "/audio/speech") {
-		u += "/audio/speech"
+	// 地址少写了 /v1 也认（和 AI 的接口地址一样）
+	bases, _ := aiBases(strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(c.OpenAI.BaseURL), "/"), "/audio/speech"))
+	var last error
+	for _, base := range bases {
+		b, again, err := openaiSpeech(ctx, base+"/audio/speech", c.OpenAI.APIKey, body)
+		if err == nil {
+			return b, nil
+		}
+		if last == nil {
+			last = err
+		}
+		if !again {
+			return nil, err
+		}
 	}
-	req, _ := http.NewRequestWithContext(ctx, "POST", u, bytes.NewReader(body))
+	return nil, last
+}
+
+// again：这个地址没有语音接口，可以换个地址再试
+func openaiSpeech(ctx context.Context, u, key string, body []byte) (audio []byte, again bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, "POST", u, bytes.NewReader(body))
+	if err != nil {
+		return nil, false, errors.New("语音接口地址不正确")
+	}
 	req.Header.Set("Content-Type", "application/json")
-	if c.OpenAI.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.OpenAI.APIKey)
+	req.Header.Set("User-Agent", "Shuku/"+version)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := (&http.Client{Timeout: 90 * time.Second}).Do(req)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("语音接口返回 %d：%s", resp.StatusCode, truncate(string(b), 160))
+	if looksHTML(resp.Header, b) {
+		return nil, true, errors.New("语音接口回的是网页，请检查接口地址，一般是“https://中转站域名/v1”")
 	}
-	return b, nil
+	if resp.StatusCode != 200 {
+		return nil, resp.StatusCode == 404 || resp.StatusCode == 405, fmt.Errorf("语音接口返回 %d：%s", resp.StatusCode, aiErrText(b))
+	}
+	return b, false, nil
 }
 
 // ---------- 缓存 ----------

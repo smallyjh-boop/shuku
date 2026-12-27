@@ -200,11 +200,11 @@ class MainActivity : Activity() {
             Ui.action(this, R.drawable.ic_a_more, "更多") { moreMenu() }), Ui.lp(this, 14f))
     }
 
-    /** 更多：不常用的放这里（诊断记录；断开书库要再确认一次） */
+    /** 更多：不常用的放这里（检查升级；诊断记录；断开书库要再确认一次） */
     private fun moreMenu() {
-        Pick.choose(this, "更多", listOf("诊断记录", "断开书库"), -1) { m ->
-            if (m == 0) {
-                startActivity(Intent(this, DiagActivity::class.java))
+        Pick.choose(this, "更多", listOf("检查升级", "诊断记录", "断开书库"), -1) { m ->
+            if (m < 2) {
+                startActivity(Intent(this, if (m == 0) UpgradeActivity::class.java else DiagActivity::class.java))
                 return@choose
             }
             Pick.choose(this, "断开书库？手表上准备的离线听书也会删掉", listOf("断开", "取消"), -1) { k ->
@@ -242,7 +242,7 @@ class MainActivity : Activity() {
                 app.flushPending()
                 app.json("/api/books?reading=1&limit=20")
             }
-            // 书库上有新的手表 App 时提示（手表不能自己装，要在手机上点“更新手表”）
+            // 书库上有新的手表 App 时提示（点一下进升级页，见 Upgrade）
             val wear = if (res.isSuccess) runCatching { app.json("/api/clients", 8000).optJSONObject("wear") }.getOrNull() else null
             ui {
                 showUpdate(wear)
@@ -270,7 +270,8 @@ class MainActivity : Activity() {
     private fun showUpdate(w: JSONObject?) {
         val v = updateView ?: return
         if (w != null && w.optInt("versionCode") > BuildConfig.VERSION_CODE) {
-            v.text = "手表 App 有新版本 ${w.optString("versionName")}。在手机书库 App 的“设置 → 版本与升级”里点“更新手表”"
+            v.text = "手表 App 有新版本 ${w.optString("versionName")}，点这里升级"
+            v.setOnClickListener { startActivity(Intent(this, UpgradeActivity::class.java)) }
             v.visibility = View.VISIBLE
         } else v.visibility = View.GONE
     }

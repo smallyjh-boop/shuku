@@ -47,6 +47,21 @@ func TestClientsAndDownload(t *testing.T) {
 	if rec.Code != 200 || rec.Body.String() != "PK-apk" || !strings.Contains(rec.Header().Get("Content-Type"), "android.package-archive") {
 		t.Errorf("下载 APK：%d %q %s", rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
 	}
+	// 手表一段一段地下载
+	for q, want := range map[string]string{"shuku-android.apk?from=0&len=4": "PK-a", "shuku-android.apk?from=4&len=100": "pk", "shuku-android.apk?from=6&len=9": ""} {
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/clients/part/"+q, nil))
+		if rec.Code != 200 || rec.Body.String() != want {
+			t.Errorf("%s：%d %q", q, rec.Code, rec.Body.String())
+		}
+	}
+	for q, code := range map[string]int{"secret.txt?from=0&len=4": 404, "shuku-wear.apk?from=0&len=4": 404, "shuku-android.apk?from=-1&len=4": 400, "shuku-android.apk": 400} {
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/clients/part/"+q, nil))
+		if rec.Code != code {
+			t.Errorf("%s：%d", q, rec.Code)
+		}
+	}
 	for _, bad := range []string{"/dl/secret.txt", "/dl/clients.json", "/dl/..%2Fsecret.txt"} {
 		rec = httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("GET", bad, nil))

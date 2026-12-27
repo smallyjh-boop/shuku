@@ -3,13 +3,10 @@ package main
 // 识别书名：规则清洗文件名 + 内嵌元数据 + AI
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -369,47 +366,12 @@ func aiIdentifyWith(ctx context.Context, c AIConfig, fileName string, m Meta, ki
 		info["简介"] = m.Description
 	}
 	userMsg, _ := json.Marshal(info)
-	body, _ := json.Marshal(map[string]any{
-		"model":       c.Model,
-		"temperature": 0.1,
-		"messages": []map[string]string{
-			{"role": "system", "content": fmt.Sprintf(aiPrompt, strings.Join(categories(), "、"))},
-			{"role": "user", "content": string(userMsg)},
-		},
-	})
-	url := strings.TrimRight(c.BaseURL, "/")
-	if !strings.HasSuffix(url, "/chat/completions") {
-		url += "/chat/completions"
-	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	if c.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	}
-	resp, err := http.DefaultClient.Do(req)
+	content, err := aiCall(ctx, c, fmt.Sprintf(aiPrompt, strings.Join(categories(), "、")), string(userMsg), 0.1)
 	if err != nil {
-		return rule, fmt.Errorf("AI 请求失败: %w", err)
+		return rule, err
 	}
-	defer resp.Body.Close()
-	rb, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode != 200 {
-		return rule, fmt.Errorf("AI 返回 %d: %s", resp.StatusCode, truncate(string(rb), 200))
-	}
-	var cr struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if json.Unmarshal(rb, &cr) != nil || len(cr.Choices) == 0 {
-		return rule, errors.New("AI 返回格式不正确")
-	}
-	content := cr.Choices[0].Message.Content
-	// 推理模型会带 <think>…</think>
-	content = regexp.MustCompile(`(?s)<think>.*?</think>`).ReplaceAllString(content, "")
 	i, j := strings.Index(content, "{"), strings.LastIndex(content, "}")
 	if i < 0 || j <= i {
 		return rule, errors.New("AI 没有返回 JSON")
